@@ -8,8 +8,10 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# X home-mixer weights.
-# https://github.com/xai-org/x-algorithm/blob/269340ce2eb8ca785bafa4f2c17a2e8b752bccd3/home-mixer/params/param.rs
+# Probability coefficients from home-mixer param.rs @ 52d45989, reused as a local heuristic.
+# The ranker multiplies them by a predicted probability, not by an engagement count.
+# https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/home-mixer/params/param.rs
+# https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/xai-value-model/scoring.rs
 # FavoriteWeight -> like, RetweetWeight -> repost, QuoteWeight -> quote, ReplyWeight -> reply.
 X_WEIGHTS = {
     "like": 0.708,

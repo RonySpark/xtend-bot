@@ -10,9 +10,8 @@ SCHEMA = ROOT / "schema.sql"
 SINCE = "2026-01-01T00:00:00Z"
 UNTIL = "2026-01-06T00:00:00Z"
 
-# X home-mixer weights from param.rs @ 269340ce2e:
-# like FavoriteWeight 0.708, repost RetweetWeight 1.0,
-# quote QuoteWeight 5.0, reply ReplyWeight 5.0.
+# Local sum. Coefficients are home-mixer probability weights
+# (like 0.708, repost 1.0, quote 5.0, reply 5.0), not points per engagement.
 # At most 3 distinct replies from one account count on one original post.
 # The window is [since, until). A plain repost adds nothing, and the post's
 # author does not score on their own post. Displayed scores are rounded to
@@ -184,6 +183,12 @@ def build_store(path):
     add_engagement(conn, "2003", "1006", "quote", "3221")
     conn.commit()
     conn.close()
+
+
+def test_skill_calls_weights_probability_coefficients():
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    assert "probability coefficients" in skill
+    assert "local heuristic" in skill
 
 
 def test_ranking_matches_hand_score(tmp_path):
