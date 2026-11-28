@@ -213,3 +213,71 @@ def test_ranking_matches_hand_score(tmp_path):
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == EXPECTED
     assert db.read_bytes() == before
+
+
+def test_mutual_follow_does_not_change_reply_score(tmp_path):
+    db = tmp_path / "xtend.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    add_account(conn, "sample_owner", "1000")
+    add_account(conn, "sample_user_7", "1007")
+    add_account(conn, "sample_user_8", "1008")
+    conn.execute(
+        """
+        UPDATE accounts
+        SET follows_me = 1, i_follow = 1
+        WHERE x_user_id = '1007'
+        """
+    )
+    flags = conn.execute(
+        """
+        SELECT x_user_id, follows_me, i_follow
+        FROM accounts
+        WHERE x_user_id IN ('1007', '1008')
+        ORDER BY x_user_id
+        """
+    ).fetchall()
+    add_post(conn, "2101", "2026-01-03T15:04:05.000Z", 0)
+    add_engagement(conn, "2101", "1007", "reply", "4101")
+    add_engagement(conn, "2101", "1008", "reply", "4102")
+    conn.commit()
+    conn.close()
+    assert flags == [("1007", 1, 1), ("1008", 0, 0)]
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--since",
+            SINCE,
+            "--until",
+            UNTIL,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    ranked = {
+        row["x_user_id"]: row for row in json.loads(completed.stdout)["ranked"]
+    }
+    assert ranked["1007"]["replies"] == ranked["1008"]["replies"] == 1
+    assert ranked["1007"]["score"] == ranked["1008"]["score"] == 5.0
+
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    stated = (
+        "X's +15 mutual-follow reply boost applies only to original posts, "
+        "never to reply counts"
+    )
+    assert stated in skill, stated
+    for pin in (
+        "52d45989",
+        "home-mixer/params/param.rs",
+        "xai-value-model/weights.rs",
+        "472-478",
+        "127-134",
+    ):
+        assert pin in skill, pin
