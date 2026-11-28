@@ -281,3 +281,19 @@ def test_mutual_follow_does_not_change_reply_score(tmp_path):
         "127-134",
     ):
         assert pin in skill, pin
+
+
+def test_skill_states_out_of_network_reply_drop():
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    stated = "For You drops replies and reposts from authors the viewer does not follow"
+    assert stated in skill, stated
+    for pin in (
+        "EnablePhoenixOonReplies",
+        "OonWeightFactor",
+        "0.75",
+        "Quotes are not removed by that filter",
+        "oon_retweet_reply_filter.rs",
+        "15-28",
+        "74-84",
+    ):
+        assert pin in skill, pin
