@@ -61,6 +61,8 @@ python tools/score_neighbours.py --db xtend.db --since 2026-01-01T00:00:00Z --un
 
 The command reads the database and does not change it. It prints one JSON object ranking the accounts that engaged with the owner's original posts in that window. A plain repost adds nothing. At most 3 distinct replies from one account on one post count. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. They multiply a predicted probability in the ranker, not a count of engagements.
 
+For You drops replies and reposts from authors the viewer does not follow (`EnablePhoenixOonReplies` is false). Out-of-network candidates that get through are multiplied by `OonWeightFactor` 0.75. Quotes are not removed by that filter. The pin is x-algorithm `52d45989`, [home-mixer/filters/oon_retweet_reply_filter.rs](https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/home-mixer/filters/oon_retweet_reply_filter.rs#L15-L28) lines 15-28 and [home-mixer/params/param.rs](https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/home-mixer/params/param.rs#L74-L84) lines 74-84. The neighbour sum does not apply that factor.
+
 `skills/score-neighbours/SKILL.md` says when a bot should run the tool.
 
 ## Check the database
