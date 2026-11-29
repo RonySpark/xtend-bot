@@ -221,6 +221,17 @@ def test_plain_repost_is_flagged_on_the_owner(tmp_path):
     assert conn.execute(
         "SELECT follows_me, i_follow FROM accounts WHERE x_user_id = '1000'"
     ).fetchone() == (0, 0)
+    assert conn.execute(
+        """
+        SELECT x_post_id, reference_type
+        FROM posts
+        ORDER BY x_post_id
+        """
+    ).fetchall() == [
+        ("2001", "none"),
+        ("2002", "none"),
+        ("2003", "quote"),
+    ]
     conn.close()
 
 
@@ -294,6 +305,223 @@ def test_two_replies_from_one_person_stay_two_rows(tmp_path):
     conn = sqlite3.connect(db)
     assert source_ids(conn, "1001", "like") == [None]
     conn.close()
+
+    lint = run_lint(db)
+    assert lint.returncode == 0, lint.stdout
+    assert lint.stdout == ""
+
+
+def write_posts(path, posts):
+    path.write_text(
+        json.dumps(
+            {
+                "data": posts,
+                "includes": {
+                    "users": [
+                        {
+                            "id": "1000",
+                            "username": "sample_owner",
+                            "verified": False,
+                        }
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def owner_post(post_id, text, refs=None):
+    item = {
+        "id": post_id,
+        "text": text,
+        "author_id": "1000",
+        "created_at": "2026-01-03T15:04:05.000Z",
+    }
+    if refs is not None:
+        item["referenced_tweets"] = refs
+    return item
+
+
+def test_skill_stores_reference_type():
+    skill = (ROOT / "skills" / "ingest-posts" / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in (
+        "reference_type",
+        "A post with both `replied_to` and `quoted` is stored as reply",
+        "A post that is absent from that page stays null",
+    ):
+        assert phrase in skill, phrase
+
+
+def test_reference_type_comes_from_referenced_tweets(tmp_path):
+    page = tmp_path / "posts.json"
+    write_posts(
+        page,
+        [
+            owner_post("6101", "Synthetic post."),
+            owner_post(
+                "6102",
+                "Synthetic reply.",
+                [{"type": "replied_to", "id": "7001"}],
+            ),
+            owner_post(
+                "6103",
+                "Synthetic quote.",
+                [{"type": "quoted", "id": "7002"}],
+            ),
+            owner_post(
+                "6104",
+                "Synthetic reply that also quotes.",
+                [
+                    {"type": "replied_to", "id": "7003"},
+                    {"type": "quoted", "id": "7004"},
+                ],
+            ),
+            owner_post("6105", "Synthetic post with an empty reference list.", []),
+            owner_post(
+                "6106",
+                "Synthetic repost.",
+                [{"type": "retweeted", "id": "7005"}],
+            ),
+            owner_post(
+                "6107",
+                "Synthetic post with another reference.",
+                [{"type": "other", "id": "7006"}],
+            ),
+        ],
+    )
+    db = tmp_path / "xtend.db"
+    run_posts(db, page, "posts", owner="1000")
+    conn = sqlite3.connect(db)
+    rows = conn.execute(
+        """
+        SELECT x_post_id, is_repost, reference_type
+        FROM posts
+        ORDER BY x_post_id
+        """
+    ).fetchall()
+    conn.close()
+    assert rows == [
+        ("6101", 0, "none"),
+        ("6102", 0, "reply"),
+        ("6103", 0, "quote"),
+        ("6104", 0, "reply"),
+        ("6105", 0, "none"),
+        ("6106", 1, "none"),
+        ("6107", 0, "none"),
+    ]
+
+
+def test_existing_rows_stay_unknown_until_reingest(tmp_path):
+    db = tmp_path / "xtend.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(
+        """
+        CREATE TABLE accounts (
+            id INTEGER PRIMARY KEY,
+            handle TEXT NOT NULL,
+            x_user_id TEXT NOT NULL UNIQUE,
+            follows_me INTEGER NOT NULL DEFAULT 0 CHECK (follows_me IN (0, 1)),
+            i_follow INTEGER NOT NULL DEFAULT 0 CHECK (i_follow IN (0, 1)),
+            verified INTEGER DEFAULT 0 CHECK (verified IN (0, 1)),
+            followers_count INTEGER,
+            following_count INTEGER,
+            last_post_at TEXT,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL
+        );
+        CREATE TABLE posts (
+            id INTEGER PRIMARY KEY,
+            x_post_id TEXT NOT NULL UNIQUE,
+            account_id INTEGER NOT NULL REFERENCES accounts (id),
+            text TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            is_repost INTEGER NOT NULL DEFAULT 0 CHECK (is_repost IN (0, 1))
+        );
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO accounts (
+            handle, x_user_id, follows_me, i_follow, verified,
+            first_seen, last_seen
+        ) VALUES ('sample_owner', '1000', 0, 0, 0, '2026-01-01', '2026-01-01')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES ('2099', 1, 'Synthetic older post.', '2026-01-02T00:00:00.000Z', 0)
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES ('2100', 1, 'Synthetic older post two.', '2026-01-02T01:00:00.000Z', 0)
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    first = tmp_path / "first.json"
+    write_posts(
+        first,
+        [
+            owner_post(
+                "2001",
+                "Synthetic quote.",
+                [{"type": "quoted", "id": "7002"}],
+            ),
+            owner_post(
+                "2004",
+                "Synthetic reply.",
+                [{"type": "replied_to", "id": "7001"}],
+            ),
+        ],
+    )
+    run_posts(db, first, "posts", owner="1000")
+    conn = sqlite3.connect(db)
+    names = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    assert "reference_type" in names
+    stored = dict(
+        conn.execute(
+            "SELECT x_post_id, reference_type FROM posts ORDER BY x_post_id"
+        ).fetchall()
+    )
+    conn.close()
+    assert stored == {
+        "2001": "quote",
+        "2004": "reply",
+        "2099": None,
+        "2100": None,
+    }
+
+    second = tmp_path / "second.json"
+    write_posts(
+        second,
+        [
+            owner_post(
+                "2100",
+                "Synthetic older post two.",
+                [{"type": "quoted", "id": "7008"}],
+            )
+        ],
+    )
+    run_posts(db, second, "posts", owner="1000")
+    run_posts(db, second, "posts", owner="1000")
+    conn = sqlite3.connect(db)
+    stored = dict(
+        conn.execute(
+            "SELECT x_post_id, reference_type FROM posts ORDER BY x_post_id"
+        ).fetchall()
+    )
+    assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 4
+    conn.close()
+    assert stored["2099"] is None
+    assert stored["2100"] == "quote"
+    assert stored["2001"] == "quote"
+    assert stored["2004"] == "reply"
 
     lint = run_lint(db)
     assert lint.returncode == 0, lint.stdout

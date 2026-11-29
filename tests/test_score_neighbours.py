@@ -12,10 +12,12 @@ UNTIL = "2026-01-06T00:00:00Z"
 
 # Local sum. Coefficients are home-mixer probability weights
 # (like 0.708, repost 1.0, quote 5.0, reply 5.0), not points per engagement.
-# At most 3 distinct replies from one account count on one original post.
+# At most 3 distinct replies from one account count on one post.
 # The window is [since, until). A plain repost adds nothing, and the post's
 # author does not score on their own post. Displayed scores are rounded to
 # 3 decimals. Rank uses the exact sum.
+# Every non-repost in this store has reference_type none, so both lists match
+# and unknown_posts is 0.
 #
 # sample_user_1: 1*0.708 + min(4, 3)*5.0 + 1*5.0 = 0.708 + 15 + 5 = 20.708.
 #   A like on plain repost 2002 adds 0. A like on 2009, after the window, adds 0.
@@ -27,12 +29,7 @@ UNTIL = "2026-01-06T00:00:00Z"
 # sample_user_6: 1*5.0 = 5.0.
 # Equal scores rank the larger reply-plus-quote count first, then the smaller
 # x_user_id. Both have 1, so sample_user_5 ranks above sample_user_6.
-EXPECTED = {
-    "since": SINCE,
-    "until": UNTIL,
-    "weights": {"like": 0.708, "repost": 1.0, "quote": 5.0, "reply": 5.0},
-    "reply_cap": 3,
-    "ranked": [
+RANKED = [
         {
             "rank": 1,
             "x_user_id": "1001",
@@ -93,7 +90,16 @@ EXPECTED = {
             "quotes": 1,
             "replies": 0,
         },
-    ],
+    ]
+
+EXPECTED = {
+    "since": SINCE,
+    "until": UNTIL,
+    "weights": {"like": 0.708, "repost": 1.0, "quote": 5.0, "reply": 5.0},
+    "reply_cap": 3,
+    "unknown_posts": 0,
+    "standalone_originals": RANKED,
+    "non_reposts": RANKED,
 }
 
 
@@ -109,13 +115,17 @@ def add_account(conn, handle, x_user_id):
     )
 
 
-def add_post(conn, x_post_id, created_at, is_repost):
+def add_post(conn, x_post_id, created_at, is_repost, reference_type="none"):
+    names = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    if "reference_type" not in names:
+        conn.execute("ALTER TABLE posts ADD COLUMN reference_type TEXT")
     conn.execute(
         """
-        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
-        VALUES (?, 1, 'Synthetic post.', ?, ?)
+        INSERT INTO posts (
+            x_post_id, account_id, text, created_at, is_repost, reference_type
+        ) VALUES (?, 1, 'Synthetic post.', ?, ?, ?)
         """,
-        (x_post_id, created_at, is_repost),
+        (x_post_id, created_at, is_repost, reference_type),
     )
 
 
@@ -261,11 +271,12 @@ def test_mutual_follow_does_not_change_reply_score(tmp_path):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    ranked = {
-        row["x_user_id"]: row for row in json.loads(completed.stdout)["ranked"]
-    }
-    assert ranked["1007"]["replies"] == ranked["1008"]["replies"] == 1
-    assert ranked["1007"]["score"] == ranked["1008"]["score"] == 5.0
+    payload = json.loads(completed.stdout)
+    assert payload["unknown_posts"] == 0
+    for key in ("standalone_originals", "non_reposts"):
+        ranked = {row["x_user_id"]: row for row in payload[key]}
+        assert ranked["1007"]["replies"] == ranked["1008"]["replies"] == 1
+        assert ranked["1007"]["score"] == ranked["1008"]["score"] == 5.0
 
     skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
     stated = (
@@ -297,3 +308,330 @@ def test_skill_states_out_of_network_reply_drop():
         "74-84",
     ):
         assert pin in skill, pin
+
+
+def run_score(db):
+    return subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--since",
+            SINCE,
+            "--until",
+            UNTIL,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_help_names_both_lists():
+    completed = subprocess.run(
+        [sys.executable, str(TOOL), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    for phrase in ("standalone_originals", "non_reposts", "unknown_posts"):
+        assert phrase in completed.stdout, phrase
+
+
+def test_skill_names_both_lists():
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in (
+        "`standalone_originals` ranks engagement on posts whose `reference_type` is `none`",
+        "`non_reposts` ranks engagement on every post with `is_repost` 0",
+        "`unknown_posts` counts in-window posts with `is_repost` 0 whose `reference_type` is null",
+        "When the database has no `reference_type` column, every in-window non-repost is unknown",
+        "Unknown posts are left out of `standalone_originals` and included in `non_reposts`",
+    ):
+        assert phrase in skill, phrase
+
+
+def test_originals_omit_replies_quotes_and_unknown(tmp_path):
+    db = tmp_path / "xtend.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    add_account(conn, "sample_owner", "1000")
+    add_account(conn, "sample_user_a", "1101")
+    add_account(conn, "sample_user_b", "1102")
+    add_account(conn, "sample_user_c", "1103")
+    add_account(conn, "sample_user_d", "1104")
+    add_account(conn, "sample_user_e", "1105")
+    add_account(conn, "sample_user_f", "1106")
+    created = "2026-01-02T00:00:00.000Z"
+    add_post(conn, "5001", created, 0, "none")
+    add_post(conn, "5002", created, 0, "reply")
+    add_post(conn, "5003", created, 0, "quote")
+    add_post(conn, "5004", created, 0, None)
+    add_post(conn, "5005", created, 1, "none")
+    add_post(conn, "5006", "2026-01-10T00:00:00.000Z", 0, None)
+    add_engagement(conn, "5001", "1101", "like")
+    add_engagement(conn, "5002", "1102", "reply", "8001")
+    add_engagement(conn, "5003", "1103", "quote", "8002")
+    add_engagement(conn, "5004", "1104", "like")
+    add_engagement(conn, "5005", "1105", "like")
+    add_engagement(conn, "5006", "1101", "like")
+    add_engagement(conn, "5001", "1106", "like")
+    add_engagement(conn, "5002", "1106", "reply", "8003")
+    conn.commit()
+    conn.close()
+
+    before = db.read_bytes()
+    completed = run_score(db)
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert list(payload) == [
+        "since",
+        "until",
+        "weights",
+        "reply_cap",
+        "unknown_posts",
+        "standalone_originals",
+        "non_reposts",
+    ], payload
+    assert payload["unknown_posts"] == 1
+    assert [(row["x_user_id"], row["score"]) for row in payload["standalone_originals"]] == [
+        ("1101", 0.708),
+        ("1106", 0.708),
+    ]
+    assert [(row["x_user_id"], row["score"], row["likes"], row["quotes"], row["replies"]) for row in payload["non_reposts"]] == [
+        ("1106", 5.708, 1, 0, 1),
+        ("1102", 5.0, 0, 0, 1),
+        ("1103", 5.0, 0, 1, 0),
+        ("1101", 0.708, 1, 0, 0),
+        ("1104", 0.708, 1, 0, 0),
+    ]
+    assert db.read_bytes() == before
+
+
+def test_missing_reference_column_counts_as_unknown(tmp_path):
+    db = tmp_path / "xtend.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(
+        """
+        CREATE TABLE accounts (
+            id INTEGER PRIMARY KEY,
+            handle TEXT NOT NULL,
+            x_user_id TEXT NOT NULL UNIQUE,
+            follows_me INTEGER NOT NULL DEFAULT 0,
+            i_follow INTEGER NOT NULL DEFAULT 0,
+            verified INTEGER DEFAULT 0,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL
+        );
+        CREATE TABLE posts (
+            id INTEGER PRIMARY KEY,
+            x_post_id TEXT NOT NULL UNIQUE,
+            account_id INTEGER NOT NULL REFERENCES accounts (id),
+            text TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            is_repost INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE engagements (
+            id INTEGER PRIMARY KEY,
+            post_id INTEGER NOT NULL REFERENCES posts (id),
+            account_id INTEGER NOT NULL REFERENCES accounts (id),
+            kind TEXT NOT NULL,
+            source_post_id TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO accounts (
+            handle, x_user_id, follows_me, i_follow, verified, first_seen, last_seen
+        ) VALUES ('sample_owner', '1000', 0, 0, 0, '2026-01-01', '2026-01-01')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO accounts (
+            handle, x_user_id, follows_me, i_follow, verified, first_seen, last_seen
+        ) VALUES ('sample_user_a', '1101', 0, 0, 0, '2026-01-01', '2026-01-01')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO accounts (
+            handle, x_user_id, follows_me, i_follow, verified, first_seen, last_seen
+        ) VALUES ('sample_user_e', '1105', 0, 0, 0, '2026-01-01', '2026-01-01')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES ('5001', 1, 'Synthetic post.', '2026-01-02T00:00:00.000Z', 0)
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES ('5005', 1, 'Synthetic repost.', '2026-01-02T00:00:00.000Z', 1)
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES ('5006', 1, 'Synthetic later post.', '2026-01-10T00:00:00.000Z', 0)
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO engagements (post_id, account_id, kind)
+        VALUES (1, 2, 'like')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO engagements (post_id, account_id, kind)
+        VALUES (2, 3, 'like')
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO engagements (post_id, account_id, kind)
+        VALUES (3, 2, 'like')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    before = db.read_bytes()
+    completed = run_score(db)
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert list(payload) == [
+        "since",
+        "until",
+        "weights",
+        "reply_cap",
+        "unknown_posts",
+        "standalone_originals",
+        "non_reposts",
+    ], payload
+    assert payload["unknown_posts"] == 1
+    assert payload["standalone_originals"] == []
+    assert [(row["x_user_id"], row["score"], row["likes"]) for row in payload["non_reposts"]] == [
+        ("1101", 0.708, 1)
+    ]
+    assert db.read_bytes() == before
+
+
+def write_json(path, payload):
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_ingested_reply_and_quote_stay_out_of_originals(tmp_path):
+    posts = tmp_path / "posts.json"
+    write_json(
+        posts,
+        {
+            "data": [
+                {
+                    "id": "6001",
+                    "text": "Synthetic post.",
+                    "author_id": "1000",
+                    "created_at": "2026-01-03T15:04:05.000Z",
+                },
+                {
+                    "id": "6002",
+                    "text": "Synthetic reply.",
+                    "author_id": "1000",
+                    "created_at": "2026-01-03T16:04:05.000Z",
+                    "referenced_tweets": [{"type": "replied_to", "id": "7001"}],
+                },
+                {
+                    "id": "6003",
+                    "text": "Synthetic quote.",
+                    "author_id": "1000",
+                    "created_at": "2026-01-03T17:04:05.000Z",
+                    "referenced_tweets": [{"type": "quoted", "id": "7002"}],
+                },
+            ],
+            "includes": {
+                "users": [
+                    {"id": "1000", "username": "sample_owner", "verified": False}
+                ]
+            },
+        },
+    )
+    db = tmp_path / "xtend.db"
+    ingest = ROOT / "tools" / "ingest_posts.py"
+    write_json(
+        tmp_path / "like.json",
+        {
+            "data": [{"id": "1201", "username": "sample_user_a", "verified": False}],
+            "meta": {"result_count": 1},
+        },
+    )
+    write_json(
+        tmp_path / "reply.json",
+        {
+            "data": [
+                {
+                    "id": "8001",
+                    "text": "Synthetic reply from another account.",
+                    "author_id": "1202",
+                    "created_at": "2026-01-04T00:00:00.000Z",
+                    "referenced_tweets": [{"type": "replied_to", "id": "6002"}],
+                }
+            ],
+            "includes": {
+                "users": [{"id": "1202", "username": "sample_user_b", "verified": False}]
+            },
+        },
+    )
+    write_json(
+        tmp_path / "quote.json",
+        {
+            "data": [
+                {
+                    "id": "8002",
+                    "text": "Synthetic quote from another account.",
+                    "author_id": "1203",
+                    "created_at": "2026-01-04T00:00:00.000Z",
+                    "referenced_tweets": [{"type": "quoted", "id": "6003"}],
+                }
+            ],
+            "includes": {
+                "users": [{"id": "1203", "username": "sample_user_c", "verified": False}]
+            },
+        },
+    )
+    commands = [
+        [sys.executable, str(ingest), "--db", str(db), "--file", str(posts), "--kind", "posts", "--owner", "1000", "--date", "2026-01-03"],
+        [sys.executable, str(ingest), "--db", str(db), "--file", str(tmp_path / "like.json"), "--kind", "like", "--post", "6001", "--date", "2026-01-03"],
+        [sys.executable, str(ingest), "--db", str(db), "--file", str(tmp_path / "reply.json"), "--kind", "reply", "--post", "6002", "--date", "2026-01-03"],
+        [sys.executable, str(ingest), "--db", str(db), "--file", str(tmp_path / "quote.json"), "--kind", "quote", "--post", "6003", "--date", "2026-01-03"],
+    ]
+    for command in commands:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert completed.returncode == 0, completed.stderr
+    completed = run_score(db)
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert list(payload) == [
+        "since",
+        "until",
+        "weights",
+        "reply_cap",
+        "unknown_posts",
+        "standalone_originals",
+        "non_reposts",
+    ], payload
+    assert payload["unknown_posts"] == 0
+    assert [(row["x_user_id"], row["score"]) for row in payload["standalone_originals"]] == [
+        ("1201", 0.708)
+    ]
+    assert [(row["x_user_id"], row["score"]) for row in payload["non_reposts"]] == [
+        ("1202", 5.0),
+        ("1203", 5.0),
+        ("1201", 0.708),
+    ]
