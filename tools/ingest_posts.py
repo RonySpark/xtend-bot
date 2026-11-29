@@ -8,7 +8,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema.sql"
+from ingest_followers import apply_schema
+
 ENGAGEMENT_KINDS = ("like", "repost", "quote", "reply")
 REFERENCE_TYPES = {"quote": "quoted", "reply": "replied_to"}
 
@@ -114,19 +115,32 @@ def users_by_id(payload):
     return users
 
 
-def is_plain_repost(item, where):
+def post_reference(item, where):
     refs = item.get("referenced_tweets")
     if refs is None:
-        return False
+        return 0, "none"
     if not isinstance(refs, list):
         raise ValueError(f"{where}.referenced_tweets must be an array")
-    found = False
+    repost = False
+    reply = False
+    quote = False
     for index, ref in enumerate(refs):
         if not isinstance(ref, dict):
             raise ValueError(f"{where}.referenced_tweets[{index}] is not an object")
-        if ref.get("type") == "retweeted":
-            found = True
-    return found
+        ref_type = ref.get("type")
+        if ref_type == "retweeted":
+            repost = True
+        elif ref_type == "replied_to":
+            reply = True
+        elif ref_type == "quoted":
+            quote = True
+    if reply:
+        reference = "reply"
+    elif quote:
+        reference = "quote"
+    else:
+        reference = "none"
+    return (1 if repost else 0), reference
 
 
 def references_post(item, x_post_id, ref_type):
@@ -154,14 +168,15 @@ def parse_post(item, index, owner_id):
     if not isinstance(text, str):
         raise ValueError(f"{where}.text must be a string")
     require_utc(created_at, f"{where}.created_at")
-    repost = is_plain_repost(item, where)
+    repost, reference = post_reference(item, where)
     if not repost and (author_id is None or str(author_id) != owner_id):
         raise ValueError(f"{where} author is {author_id}, owner is {owner_id}")
     return {
         "x_post_id": str(post_id),
         "text": text,
         "created_at": created_at,
-        "is_repost": 1 if repost else 0,
+        "is_repost": repost,
+        "reference_type": reference,
     }
 
 
@@ -219,12 +234,10 @@ def dedupe_users(users):
 
 
 def connect(db_path):
-    if not SCHEMA_PATH.is_file():
-        raise ValueError(f"schema not found: {SCHEMA_PATH}")
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    apply_schema(conn)
     return conn
 
 
@@ -278,13 +291,15 @@ def ingest_posts(conn, owner, posts, snapshot_date):
         ).fetchone()
         conn.executemany(
             """
-            INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO posts (
+                x_post_id, account_id, text, created_at, is_repost, reference_type
+            ) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (x_post_id) DO UPDATE SET
                 account_id = excluded.account_id,
                 text = excluded.text,
                 created_at = excluded.created_at,
-                is_repost = excluded.is_repost
+                is_repost = excluded.is_repost,
+                reference_type = excluded.reference_type
             """,
             [
                 (
@@ -293,6 +308,7 @@ def ingest_posts(conn, owner, posts, snapshot_date):
                     post["text"],
                     post["created_at"],
                     post["is_repost"],
+                    post["reference_type"],
                 )
                 for post in posts
             ],

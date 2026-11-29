@@ -6,9 +6,7 @@ This repo is a tool chest. Each tool does one job from the command line and uses
 
 ## Store
 
-`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, and `engagements`. The ingest tools create the database file and apply that schema.
-
-There is no migration before the first real data, so delete the dev database.
+`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, and `engagements`. The ingest tools create the database file and apply that schema. On an older file, ingest adds `posts.reference_type` when that column is missing. Rows already in `posts` keep a null `reference_type` until you load their posts page again.
 
 ## Run the tests
 
@@ -49,7 +47,7 @@ python tools/ingest_posts.py --db xtend.db --file tests/fixtures/likes_page.json
 
 `--kind` is `like`, `repost`, `quote`, or `reply`. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file keeps the same row counts. A page does not remove rows that are absent from that file. Each reply and each quote keeps its own post id, so two from the same account on one post are two rows. Likes and reposts stay one row per account per post.
 
-A plain repost in the owner's posts page is stored with `is_repost` set to 1. It is not an original post for scoring. An engagement page whose post is not already in the store is refused, and no engagement row is written.
+A plain repost is stored with `is_repost` 1 and `reference_type` none. The owner's reply is `reference_type` reply, and the owner's quote is `reference_type` quote. A post with no reply and no quote is `reference_type` none. A null `reference_type` means that row has not been loaded since the column was added. Load the saved posts page again to fill it. A post absent from that page stays null. An engagement page whose post is not already in the store is refused, and no engagement row is written.
 
 `skills/ingest-posts/SKILL.md` says when a bot should run the tool and what the JSON means.
 
@@ -59,7 +57,9 @@ A plain repost in the owner's posts page is stored with `is_repost` set to 1. It
 python tools/score_neighbours.py --db xtend.db --since 2026-01-01T00:00:00Z --until 2026-01-08T00:00:00Z
 ```
 
-The command reads the database and does not change it. It prints one JSON object ranking the accounts that engaged with the owner's original posts in that window. A plain repost adds nothing. At most 3 distinct replies from one account on one post count. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. They multiply a predicted probability in the ranker, not a count of engagements.
+The command reads the database and does not change it. It prints one JSON object with two lists. `standalone_originals` ranks accounts that engaged with posts whose `reference_type` is none. `non_reposts` ranks accounts that engaged with every post where `is_repost` is 0. Both lists use the same weights and the same reply cap. A plain repost is in neither list. At most 3 distinct replies from one account on one post count. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. They multiply a predicted probability in the ranker, not a count of engagements.
+
+`unknown_posts` counts in-window posts with `is_repost` 0 whose `reference_type` is null. When the column is missing, every in-window non-repost is unknown. Unknown posts are left out of `standalone_originals` and included in `non_reposts`.
 
 For You drops replies and reposts from authors the viewer does not follow (`EnablePhoenixOonReplies` is false). Out-of-network candidates that get through are multiplied by `OonWeightFactor` 0.75. Quotes are not removed by that filter. The pin is x-algorithm `52d45989`, [home-mixer/filters/oon_retweet_reply_filter.rs](https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/home-mixer/filters/oon_retweet_reply_filter.rs#L15-L28) lines 15-28 and [home-mixer/params/param.rs](https://github.com/xai-org/x-algorithm/blob/52d45989090e63992ba04e4f6cfccd73bf8cc05c/home-mixer/params/param.rs#L74-L84) lines 74-84. The neighbour sum does not apply that factor.
 

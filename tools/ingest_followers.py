@@ -79,13 +79,25 @@ def read_users(path):
     return [parse_user(item, index) for index, item in enumerate(data)]
 
 
-def connect(db_path):
+def apply_schema(conn):
     if not SCHEMA_PATH.is_file():
         raise ValueError(f"schema not found: {SCHEMA_PATH}")
+    conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    names = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    if "reference_type" not in names:
+        conn.execute(
+            """
+            ALTER TABLE posts ADD COLUMN reference_type TEXT
+            CHECK (reference_type IN ('reply', 'quote', 'none'))
+            """
+        )
+
+
+def connect(db_path):
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    apply_schema(conn)
     return conn
 
 
