@@ -38,11 +38,11 @@ Four command line tools share one SQLite file defined by `schema.sql`. `tools/in
 
 ### 3. Keep unknown follow flags unknown
 
-**Evidence.** `schema.sql` lines 6-7 declare `follows_me` and `i_follow` `NOT NULL DEFAULT 0`. `tools/ingest_posts.py` line 259 inserts 0 and 0 for a new account. A like for account `601` with no follow fields and no `verified` exits 0 and stores `verified` 0, `follows_me` 0, `i_follow` 0, and `followers_count` null. The follower clear at `tools/ingest_followers.py` lines 186-202 only updates rows whose flag is already 1, so this 0 is never rewritten to "observed absent" and gets no snapshot from that absence.
+**Evidence.** `schema.sql` lines 6-7 declare `follows_me` and `i_follow` `NOT NULL DEFAULT 0`. `tools/ingest_posts.py` line 259 inserts 0 and 0 for a new account. A like for account `601` with no follow fields and no `verified` exits 0 and stores `verified` 0, `follows_me` 0, `i_follow` 0, and `followers_count` null. A followers load of `followers_day1.json` on 2026-01-01 stores `follows_me` 1 and `i_follow` 0 for accounts `1001`, `1002`, and `1003`, and each snapshot copies that `i_follow` 0. That file never loaded following. A later following file that contains only `1002` exits 0 with `cleared` 0 and 4 snapshots. Account `1002` becomes `i_follow` 1 and gets a 2026-01-03 snapshot. Accounts `1001` and `1003` stay `i_follow` 0 and get no new snapshot. The clear at `tools/ingest_followers.py` lines 186-202 only updates rows whose flag is already 1. `tests/test_ingest_followers.py` lines 95 and 130 require that unloaded flag to be 0. `tests/test_ingest_posts.py` lines 221-223 require the owner loaded only from a posts page to have both flags 0.
 
-**Why it matters.** Someone who liked a post and has never been in a follower file looks the same as someone a full list proved does not follow you. The product is the follower graph.
+**Why it matters.** A flag this file did not load is stored as "does not follow," and the snapshot copies it. Someone who only liked a post looks the same as someone a full list proved does not follow you.
 
-**Smallest fix.** Allow null in both columns and drop the defaults. Insert null from post and engagement ingest. When a follower file passes the check in item 1, set the flag to 0 for every account not in the file, including nulls, and write those snapshots. One job, because the clear is wrong until null exists, and null is wrong until the clear covers it.
+**Smallest fix.** Allow null in both columns and drop the defaults. Insert null for a flag the current file did not load, including the followers insert and the post insert, and let the snapshot store that null. When a follower file passes the check in item 1, set that flag to 0 for every account not in the file, including nulls, and write those snapshots. Change the three assertions above so an unloaded flag is null and a loaded false stays 0. One job, because the clear is wrong until null exists, and null is wrong until the clear covers it.
 
 **Size.** M. **Tag.** engineering.
 
@@ -78,11 +78,11 @@ Four command line tools share one SQLite file defined by `schema.sql`. `tools/in
 
 ### 7. Make a missing column a clean error
 
-**Evidence.** `tools/ingest_followers.py` lines 82-93 run `schema.sql` and add only `posts.reference_type`. `README.md` lines 7-9 describe that one column. An old `posts` row kept `reference_type` null, and score then reported `unknown_posts` 1, an empty `standalone_originals`, and the liker on `non_reposts`. That part matches the skill. The same run against an `accounts` table that has no `last_post_at` still exits 1 with a traceback ending in `sqlite3.OperationalError: table accounts has no column named last_post_at`. After the crash, `posts.reference_type` is already present and `accounts.last_post_at` is not.
+**Evidence.** `tools/ingest_followers.py` lines 82-93 run `schema.sql` and add only `posts.reference_type`. `README.md` lines 7-9 describe that one column. An old `posts` row kept `reference_type` null, and score then reported `unknown_posts` 1, an empty `standalone_originals`, and the liker on `non_reposts`. That part matches the skill. The same run against an `accounts` table that has no `last_post_at` still exits 1 with a traceback ending in `sqlite3.OperationalError: table accounts has no column named last_post_at`. After the crash, `posts.reference_type` is already present and `accounts.last_post_at` is not. A database built from `schema.sql` at `8bc1e6d` has `verified INTEGER NOT NULL DEFAULT 0`. Current ingest leaves that `NOT NULL` in place, stores a missing verified as 0, and `UPDATE accounts SET verified = NULL` raises `IntegrityError`. `db_lint.py` on that file exits 0. A database built from `6ee3ac3`, whose `engagements` table has no `source_post_id`, makes posts ingest exit 1 with `sqlite3.OperationalError: no such column: source_post_id` while creating the partial unique index. The column is still absent.
 
-**Why it matters.** The next column repeats the crash, and the crash happens after a partial schema change. The operator gets a stack trace instead of the instruction the README already gives for `reference_type`.
+**Why it matters.** The next column repeats the crash, and the crash happens after a partial schema change. An old file also keeps `verified` `NOT NULL`, so the null fix in item 2 cannot be stored, and lint still exits 0.
 
-**Smallest fix.** Before any insert, compare `schema.sql` columns with `PRAGMA table_info`. Add a missing nullable column the way `reference_type` is added, or exit 1 with one line that names the missing column and says to reload or delete the file. Do not add a migration framework. Delete the one-off `ALTER` once the general check exists.
+**Smallest fix.** Before any insert, compare `schema.sql` columns and their `NOT NULL` with `PRAGMA table_info`. Add a missing nullable column the way `reference_type` is added, or exit 1 with one line that names the missing column or the extra `NOT NULL`. Do not add a migration framework. Delete the one-off `ALTER` once the general check exists.
 
 **Size.** M. **Tag.** engineering.
 
@@ -138,7 +138,7 @@ Four command line tools share one SQLite file defined by `schema.sql`. `tools/in
 
 ### 13. Delete tests that pin column order and skill sentences
 
-**Evidence.** `tests/test_ingest_followers.py` lines 67-80 require the `accounts` column list in order. Reordering or appending a column fails the test when the ingest result is unchanged. `tests/test_score_neighbours.py` lines 195-198 and 340-349 require exact skill phrases, including `probability coefficients` and the `unknown_posts` sentences. `tests/test_ingest_posts.py` `test_skill_stores_reference_type` does the same for the post skill. Rewording the skill fails those tests when the rank is unchanged. The assertion that account `1006` is verified 0 is the opposite problem. It locks the wrong result. Item 2 changes it. The rank tests build rows with SQL, so they stay green if ingest writes the wrong `reference_type`.
+**Evidence.** `tests/test_ingest_followers.py` lines 67-80 require the `accounts` column list in order. Reordering or appending a column fails the test when the ingest result is unchanged. `tests/test_score_neighbours.py` lines 195-198 and 340-349 require exact skill phrases, including `probability coefficients` and the `unknown_posts` sentences. `tests/test_ingest_posts.py` `test_skill_stores_reference_type` does the same for the post skill. Rewording the skill fails those tests when the rank is unchanged. The assertion that account `1006` is verified 0 is the opposite problem. It locks the wrong result. Item 2 changes it. Item 3 changes the assertions that require an unloaded follow flag to be 0. The rank tests build rows with SQL, so they stay green if ingest writes the wrong `reference_type`.
 
 **Why it matters.** The next schema or copy edit fails tests that do not protect a user-visible result, and the ingest-to-score path has no test of its own.
 
@@ -191,4 +191,4 @@ These were run and match the written behavior.
 
 ## Method
 
-The review is read-only apart from this file. Named adversary models were rejected by the runner, so the extra passes used Grok on worktrees of the parent commit. Their reports were not used. The commands above were re-run after `main` moved to `dcaf70a`.
+The review is read-only apart from this file. Named adversary models were rejected by the runner, so the extra passes used Grok on worktrees of the parent commit. One of those passes was re-run on `dcaf70a`. The unloaded follow flag, the `8bc1e6d` `verified` `NOT NULL`, and the `6ee3ac3` missing `source_post_id` crash are folded into items 3 and 7. The other passes were not used. The commands in the items above were run on `dcaf70a`.
