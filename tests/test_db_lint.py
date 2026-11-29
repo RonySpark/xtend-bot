@@ -223,7 +223,8 @@ def test_null_required_timestamp_fails(tmp_path):
     assert completed.returncode == 1
     assert completed.stderr == ""
     assert completed.stdout.splitlines() == [
-        "bad timestamp: accounts.first_seen row 1 is null"
+        "missing column: posts.reference_type",
+        "bad timestamp: accounts.first_seen row 1 is null",
     ]
 
 
@@ -276,7 +277,10 @@ def test_missing_column_fails(tmp_path):
     completed = run_lint(db)
     assert completed.returncode == 1
     assert completed.stderr == ""
-    assert completed.stdout.splitlines() == ["missing column: accounts.last_seen"]
+    assert completed.stdout.splitlines() == [
+        "missing column: accounts.last_seen",
+        "missing column: posts.reference_type",
+    ]
 
 
 def test_empty_database_reports_missing_tables(tmp_path):

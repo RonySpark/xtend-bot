@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS posts (
     account_id INTEGER NOT NULL REFERENCES accounts (id),
     text TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    is_repost INTEGER NOT NULL DEFAULT 0 CHECK (is_repost IN (0, 1))
+    is_repost INTEGER NOT NULL DEFAULT 0 CHECK (is_repost IN (0, 1)),
+    reference_type TEXT CHECK (reference_type IN ('reply', 'quote', 'none'))
 );
 
 CREATE TABLE IF NOT EXISTS engagements (

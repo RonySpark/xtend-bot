@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rank accounts that engaged with the owner's original posts."""
+"""Print standalone_originals, non_reposts, and unknown_posts."""
 
 import argparse
 import json
@@ -60,20 +60,31 @@ def open_readonly(path):
     return conn
 
 
-def score(conn, since, until, weights):
-    posts = []
-    for row in conn.execute(
-        """
-        SELECT id, created_at, is_repost
-        FROM posts
-        """
-    ):
+def score_sets(conn, since, until):
+    names = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    has_type = "reference_type" in names
+    columns = "id, created_at, is_repost"
+    if has_type:
+        columns += ", reference_type"
+    originals = []
+    non_reposts = []
+    unknown = 0
+    for row in conn.execute(f"SELECT {columns} FROM posts"):
         if row["is_repost"]:
             continue
         if not in_window(row["created_at"], since, until):
             continue
-        posts.append(row["id"])
-    post_ids = posts
+        non_reposts.append(row["id"])
+        reference = row["reference_type"] if has_type else None
+        if reference is None:
+            unknown += 1
+            continue
+        if reference == "none":
+            originals.append(row["id"])
+    return originals, non_reposts, unknown
+
+
+def rank_posts(conn, post_ids, weights):
     totals = {}
 
     def bucket(user_id, handle):
@@ -171,6 +182,15 @@ def score(conn, since, until, weights):
     return ordered
 
 
+def score(conn, since, until, weights):
+    originals, non_reposts, unknown = score_sets(conn, since, until)
+    return {
+        "unknown_posts": unknown,
+        "standalone_originals": rank_posts(conn, originals, weights),
+        "non_reposts": rank_posts(conn, non_reposts, weights),
+    }
+
+
 def format_utc(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -178,7 +198,7 @@ def format_utc(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Rank accounts that engaged with the owner's original posts. "
+            "Print standalone_originals, non_reposts, and unknown_posts. "
             "The database is not changed."
         )
     )
@@ -203,7 +223,7 @@ def main(argv=None):
         }
         conn = open_readonly(args.db)
         try:
-            ranked = score(conn, since, until, weights)
+            scored = score(conn, since, until, weights)
         finally:
             conn.close()
     except ValueError as exc:
@@ -219,7 +239,9 @@ def main(argv=None):
                 "until": format_utc(until),
                 "weights": weights,
                 "reply_cap": REPLY_CAP,
-                "ranked": ranked,
+                "unknown_posts": scored["unknown_posts"],
+                "standalone_originals": scored["standalone_originals"],
+                "non_reposts": scored["non_reposts"],
             }
         )
     )

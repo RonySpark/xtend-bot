@@ -12,12 +12,9 @@ UNTIL = "2026-01-06T00:00:00Z"
 
 # Local sum. Coefficients are home-mixer probability weights
 # (like 0.708, repost 1.0, quote 5.0, reply 5.0), not points per engagement.
-# At most 3 distinct replies from one account count on one post.
 # The window is [since, until). A plain repost adds nothing, and the post's
 # author does not score on their own post. Displayed scores are rounded to
 # 3 decimals. Rank uses the exact sum.
-# Every non-repost in this store has reference_type none, so both lists match
-# and unknown_posts is 0.
 #
 # sample_user_1: 1*0.708 + min(4, 3)*5.0 + 1*5.0 = 0.708 + 15 + 5 = 20.708.
 #   A like on plain repost 2002 adds 0. A like on 2009, after the window, adds 0.
