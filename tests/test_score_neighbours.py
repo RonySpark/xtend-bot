@@ -295,6 +295,12 @@ def test_skill_states_out_of_network_reply_drop():
     skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
     stated = "For You drops replies and reposts from authors the viewer does not follow"
     assert stated in skill, stated
+    followed = (
+        "A reply or repost from an account the viewer follows is also multiplied by 0.75, "
+        "while an in-network original or quote is not"
+    )
+    assert "74-84" not in skill, "74-84"
+    assert followed in skill, followed
     for pin in (
         "EnablePhoenixOonReplies",
         "OonWeightFactor",
@@ -302,7 +308,14 @@ def test_skill_states_out_of_network_reply_drop():
         "Quotes are not removed by that filter",
         "oon_retweet_reply_filter.rs",
         "15-28",
-        "74-84",
+        "74-83",
+        "vm-ranker/params.rs",
+        "260-263",
+        "xai-value-model/scoring.rs",
+        "336-344",
+        "236-239",
+        "EnableOonRescoreForInNetworkRepliesRetweets",
+        "e19d150d054046b0df526ebd21ac50d818167626",
     ):
         assert pin in skill, pin
 
