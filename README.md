@@ -6,7 +6,7 @@ This repo is a tool chest. Each tool does one job from the command line and uses
 
 ## Store
 
-`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, and `engagements`. The ingest tools create the database file and apply that schema. On an older file, ingest adds `posts.reference_type` when that column is missing, and adds `accounts.i_muted` and `accounts.i_blocked` as 0 when those columns are missing. Rows already in `posts` keep a null `reference_type` until you load their posts page again. Accounts already in the file stay with both flags at 0 until you load a mute or block list.
+`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, `engagements`, and `list_members`. The ingest tools create the database file and apply that schema. On an older file, ingest adds `posts.reference_type` when that column is missing, adds `accounts.i_muted` and `accounts.i_blocked` as 0 when those columns are missing, and adds `accounts.description` and `accounts.last_post_checked_at` when those columns are missing. Rows already in `posts` keep a null `reference_type` until you load their posts page again. Accounts already in the file stay with both mute and block flags at 0 until you load a mute or block list.
 
 ## Run the tests
 
@@ -28,6 +28,10 @@ python tools/ingest_followers.py --db xtend.db --file tests/fixtures/followers_d
 Use `--list following` for a following list, `--list muted` for accounts the owner has muted, and `--list blocked` for accounts the owner has blocked. `--list muted` turns on `i_muted`. `--list blocked` turns on `i_blocked`. The tool does not record who muted or blocked the owner. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file and the same day keeps the same row counts.
 
 A file whose `meta.next_token` is set is one page, not the full list. The command exits with an error and leaves the database unchanged. Load all pages into the file and leave out `next_token`.
+
+`--list protected` and `--list dormant` record membership for one list id. Pass `--list-id` with the id from your local config. Those commands do not change follow, mute, or block flags. Importing one protected list does not remove members of another list id. A `description` on a user is stored when the file includes one. A file that omits `description` leaves the stored bio.
+
+Copy `config.example.json` to `config.json` for the real list ids and handles. `config.json` is gitignored. The example file has placeholders only.
 
 An account that was in an earlier full list and is missing from a later one is stored with that relationship turned off. A snapshot row stores `follows_me` and `i_follow`. Mute and block stay on the account.
 
@@ -70,6 +74,24 @@ Accounts with `i_muted` or `i_blocked` set are left out of both lists before any
 For You drops replies and reposts from authors the viewer does not follow (`EnablePhoenixOonReplies` is false). Quotes are not removed by that filter. The drop is pinned to x-algorithm `e19d150d`, [home-mixer/filters/oon_retweet_reply_filter.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/home-mixer/filters/oon_retweet_reply_filter.rs#L15-L28) lines 15-28 and [home-mixer/params/param.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/home-mixer/params/param.rs#L74-L83) lines 74-83. Out-of-network candidates that get through are multiplied by `OonWeightFactor` 0.75, pinned to [vm-ranker/params.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/vm-ranker/params.rs#L260-L263) lines 260-263 and [xai-value-model/scoring.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/xai-value-model/scoring.rs#L336-L344) lines 336-344. A reply or repost from an account the viewer follows is also multiplied by 0.75, while an in-network original or quote is not (`EnableOonRescoreForInNetworkRepliesRetweets` is true, [vm-ranker/params.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/vm-ranker/params.rs#L236-L239) lines 236-239). The neighbour sum does not apply that factor.
 
 `skills/score-neighbours/SKILL.md` says when a bot should run the tool.
+
+## Unfollow candidates
+
+The rounds command reads the database and does not change it. It does not unfollow, follow, mute, post, or message. Candidates are accounts the owner follows. Silence buckets come first (`2y+`, then `1-2y`, then `6-12m`), oldest post first. Accounts that do not follow back and are not silent are a separate group after those buckets. A configured dormant list is not protection: those accounts are tagged `dormant` and, when they are not already in a silence or no-follow-back group, listed after it.
+
+Never suggested: members of the configured protected lists, accounts at or above `big_account_followers`, accounts the owner muted or blocked, and handles in `never_suggest`. A missing follower count is flagged `unknown_followers` and left out of the rounds. A bio that mentions Tesla, SpaceX, or xAI as a word is flagged `needs_look`, shown, and left out of the rounds. If a configured protected or dormant list id has no rows in the store, the command exits with an error and names that id. `daily_cap` and `round_size` come from the config.
+
+```bash
+python tools/unfollow_candidates.py --db xtend.db --config config.json --as-of 2026-12-16
+```
+
+There is no timeline client in this repo. Last post dates are loaded from a local JSON or CSV file, or from posts already in the store. Each run checks at most `--limit` followed accounts, skips rows checked within `--fresh-days`, and can resume on the next run.
+
+```bash
+python tools/load_last_posts.py --db xtend.db --file last_posts.csv --date 2026-12-16 --limit 50
+```
+
+`skills/unfollow-candidates/SKILL.md` and `skills/load-last-posts/SKILL.md` say when a bot should run the tools.
 
 ## Check the database
 

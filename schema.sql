@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     followers_count INTEGER,
     following_count INTEGER,
     last_post_at TEXT,
+    description TEXT,
+    last_post_checked_at TEXT,
     first_seen TEXT NOT NULL,
     last_seen TEXT NOT NULL
 );
@@ -50,3 +52,10 @@ WHERE source_post_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS engagements_with_source
 ON engagements (post_id, account_id, kind, source_post_id)
 WHERE source_post_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS list_members (
+    id INTEGER PRIMARY KEY,
+    list_id TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts (id),
+    UNIQUE (list_id, account_id)
+);
