@@ -11,6 +11,8 @@ TOOL = ROOT / "tools" / "ingest_followers.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 DAY1 = FIXTURES / "followers_day1.json"
 DAY2 = FIXTURES / "followers_day2.json"
+PAGE1 = FIXTURES / "followers_page1.json"
+PAGE2 = FIXTURES / "followers_page2.json"
 
 
 def run_ingest(db, fixture, list_kind, snapshot_date):
@@ -158,3 +160,54 @@ def test_account_missing_from_later_snapshot_is_not_following(tmp_path, list_kin
     ).fetchone()[0] == 0
     assert DAY2.read_bytes() == original
     conn.close()
+
+
+def test_incomplete_follower_page_does_not_clear_follows_me(tmp_path):
+    page1_bytes = PAGE1.read_bytes()
+    page1 = json.loads(page1_bytes)
+    page2 = json.loads(PAGE2.read_text(encoding="utf-8"))
+    assert page1["meta"]["next_token"] == "synthetic-page-2"
+    assert "next_token" not in page2["meta"]
+    assert {item["id"] for item in page1["data"]} == {"1001"}
+    assert {item["id"] for item in page2["data"]} == {"1002", "1003"}
+
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, "followers", "2026-01-01")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--file",
+            str(PAGE1),
+            "--list",
+            "followers",
+            "--date",
+            "2026-01-02",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    conn = sqlite3.connect(db)
+    rows = conn.execute(
+        """
+        SELECT x_user_id, follows_me, followers_count, last_seen
+        FROM accounts ORDER BY x_user_id
+        """
+    ).fetchall()
+    snapshots = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+    conn.close()
+
+    assert rows == [
+        ("1001", 1, 10, "2026-01-01"),
+        ("1002", 1, 25, "2026-01-01"),
+        ("1003", 1, 3, "2026-01-01"),
+    ], completed.stdout
+    assert snapshots == 3
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.strip() == "follower list is incomplete; load all pages"
+    assert PAGE1.read_bytes() == page1_bytes
