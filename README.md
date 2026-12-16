@@ -79,7 +79,7 @@ For You drops replies and reposts from authors the viewer does not follow (`Enab
 
 The rounds command reads the database and does not change it. It does not unfollow, follow, mute, post, or message. Candidates are accounts the owner follows. Silence buckets come first (`2y+`, then `1-2y`, then `6-12m`), oldest post first. Accounts that do not follow back and are not silent are a separate group after those buckets. A configured dormant list is not protection: those accounts are tagged `dormant` and, when they are not already in a silence or no-follow-back group, listed after it.
 
-Never suggested: members of the configured protected lists, accounts at or above `big_account_followers`, accounts the owner muted or blocked, and handles in `never_suggest`. A bio that mentions Tesla, SpaceX, or xAI as a word is flagged `needs_look`, shown, and left out of the rounds. `daily_cap` and `round_size` come from the config.
+Never suggested: members of the configured protected lists, accounts at or above `big_account_followers`, accounts the owner muted or blocked, and handles in `never_suggest`. A missing follower count is flagged `unknown_followers` and left out of the rounds. A bio that mentions Tesla, SpaceX, or xAI as a word is flagged `needs_look`, shown, and left out of the rounds. If a configured protected or dormant list id has no rows in the store, the command exits with an error and names that id. `daily_cap` and `round_size` come from the config.
 
 ```bash
 python tools/unfollow_candidates.py --db xtend.db --config config.json --as-of 2026-12-16

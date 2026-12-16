@@ -251,6 +251,87 @@ def test_hard_exclusions_are_never_shown():
     assert report["rounds"][0][0]["follows_back"] == "no"
 
 
+def test_unknown_follower_count_is_held_not_picked():
+    as_of = date(2026, 12, 16)
+    report = unfollow_candidates.build_report(
+        [
+            row(1, "sample_unknown_followers", followers=None, last_post_at="2010-01-01"),
+            row(2, "sample_zero", followers=0, last_post_at="2019-01-01"),
+            row(3, "sample_known", followers=3, last_post_at="2020-01-01"),
+        ],
+        set(),
+        set(),
+        base_config(daily_cap=1, round_size=5),
+        as_of,
+    )
+    assert handles(report["rounds"]) == [["sample_zero"]]
+    assert report["picked"] == 1
+    assert [item["handle"] for item in report["held"]] == ["sample_unknown_followers"]
+    assert report["held"][0]["flags"] == ["unknown_followers"]
+    assert report["held"][0]["followers"] == ""
+    hidden = unfollow_candidates.build_report(
+        [row(9, "sample_hidden", followers=None, last_post_at="2010-01-01")],
+        {"9"},
+        set(),
+        base_config(),
+        as_of,
+    )
+    assert hidden["rounds"] == []
+    assert hidden["held"] == []
+
+
+def test_unimported_protected_or_dormant_list_exits(tmp_path):
+    db = tmp_path / "lists.db"
+    connect_accounts(db, [{"handle": "sample_9", "x_user_id": "9", "i_follow": 1}])
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO list_members (list_id, account_id) VALUES ('dormant-list-present', 1)"
+    )
+    conn.commit()
+    conn.close()
+    before = db.read_bytes()
+    protected = config_path(
+        tmp_path,
+        protected_list_ids=["protected-list-missing"],
+        dormant_list_id="dormant-list-present",
+    )
+    completed = run_tool(
+        ROUNDS,
+        ["--db", str(db), "--config", str(protected), "--as-of", AS_OF],
+    )
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.strip() == (
+        "protected list protected-list-missing has no members in the store; "
+        f"import it with: python tools/ingest_followers.py --db {db} --file FILE "
+        "--list protected --list-id protected-list-missing"
+    )
+    assert db.read_bytes() == before
+
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO list_members (list_id, account_id) VALUES ('protected-list-present', 1)"
+    )
+    conn.commit()
+    conn.close()
+    dormant = config_path(
+        tmp_path,
+        protected_list_ids=["protected-list-present"],
+        dormant_list_id="dormant-list-missing",
+    )
+    completed = run_tool(
+        ROUNDS,
+        ["--db", str(db), "--config", str(dormant), "--as-of", AS_OF],
+    )
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.strip() == (
+        "dormant list dormant-list-missing has no members in the store; "
+        f"import it with: python tools/ingest_followers.py --db {db} --file FILE "
+        "--list dormant --list-id dormant-list-missing"
+    )
+
+
 def test_keep_mark_is_shown_and_not_picked(monkeypatch):
     def extra(account):
         if account["handle"] == "sample_keep":
@@ -384,6 +465,7 @@ def build_synthetic_store(db):
         (FIXTURES / "unfollow_muted.json", "muted", None),
         (FIXTURES / "unfollow_blocked.json", "blocked", None),
         (FIXTURES / "unfollow_protected.json", "protected", "protected-list-id-1"),
+        (FIXTURES / "unfollow_protected.json", "protected", "protected-list-id-2"),
         (FIXTURES / "unfollow_dormant.json", "dormant", "dormant-list-id"),
     ]
     for path, kind, list_id in loads:
@@ -717,9 +799,20 @@ def test_bad_last_post_file_does_not_write(tmp_path):
 
 def test_rounds_refuse_a_bad_stored_timestamp(tmp_path):
     db = tmp_path / "bad-date.db"
-    connect_accounts(db, [{"handle": "sample_9", "x_user_id": "9", "i_follow": 1}])
+    connect_accounts(
+        db,
+        [
+            {"handle": "sample_9", "x_user_id": "9", "i_follow": 1},
+            {"handle": "sample_member", "x_user_id": "10", "i_follow": 0},
+        ],
+    )
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE accounts SET last_post_at = 'yesterday'")
+    conn.execute("UPDATE accounts SET last_post_at = 'yesterday' WHERE x_user_id = '9'")
+    for list_id in ("protected-list-id-1", "protected-list-id-2", "dormant-list-id"):
+        conn.execute(
+            "INSERT INTO list_members (list_id, account_id) VALUES (?, 2)",
+            (list_id,),
+        )
     conn.commit()
     conn.close()
     before = db.read_bytes()

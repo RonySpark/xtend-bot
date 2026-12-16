@@ -12,7 +12,7 @@ Candidates are accounts with `i_follow` 1. Silence uses whole UTC days since `la
 
 Accounts with `follows_me` 0 that are not silent are a separate group after the silence buckets. They do not share a round with silence. A null `follows_me` is unknown and is not that group. Members of `dormant_list_id` are not protected. They are tagged `dormant`. If they are not already in a silence or no-follow-back group, they are listed after those groups.
 
-Never printed: a member of any `protected_list_ids` entry, an account whose `followers_count` is at least `big_account_followers`, an account with `i_muted` or `i_blocked` set, and a handle in `never_suggest` (compared without case). A missing `followers_count` is not treated as large.
+Never printed: a member of any `protected_list_ids` entry, an account whose `followers_count` is at least `big_account_followers`, an account with `i_muted` or `i_blocked` set, and a handle in `never_suggest` (compared without case). A missing `followers_count` is flagged `unknown_followers`, shown, and left out of the rounds. If a `protected_list_ids` or `dormant_list_id` value has no membership rows, the command exits 1 and names the import to run.
 
 A bio whose `description` contains Tesla, SpaceX, or xAI as a word, any case, is flagged `needs_look`. That row is shown under "Needs your look" and is not placed in a round. It does not use a slot in `daily_cap`. `extra_hold_flags` is the place a later manual keep mark, such as `keep:founder`, can do the same. This tool does not write keep marks and has no UI for them.
 

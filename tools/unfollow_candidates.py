@@ -82,7 +82,10 @@ def extra_hold_flags(account):
 
 
 def is_held(flags):
-    return any(flag == "needs_look" or flag.startswith("keep:") for flag in flags)
+    return any(
+        flag == "needs_look" or flag == "unknown_followers" or flag.startswith("keep:")
+        for flag in flags
+    )
 
 
 def tie_key(user_id, handle):
@@ -193,6 +196,8 @@ def classify(account, protected_ids, dormant_ids, config, as_of):
     else:
         follows_back = "unknown"
     flags = account_flags(account, dormant_ids)
+    if followers is None:
+        flags.append("unknown_followers")
     return {
         "x_user_id": user_id,
         "handle": handle,
@@ -360,6 +365,44 @@ def read_accounts(conn):
     return rows
 
 
+def imported_list_ids(conn, list_ids):
+    if not list_ids:
+        return set()
+    marks = ",".join("?" for _ in list_ids)
+    return {
+        record["list_id"]
+        for record in conn.execute(
+            f"""
+            SELECT DISTINCT list_id
+            FROM list_members
+            WHERE list_id IN ({marks})
+            """,
+            tuple(list_ids),
+        )
+    }
+
+
+def require_imported_lists(conn, config, db_path):
+    wanted = [(list_id, "protected") for list_id in config["protected_list_ids"]]
+    wanted.append((config["dormant_list_id"], "dormant"))
+    present = imported_list_ids(conn, [list_id for list_id, _kind in wanted])
+    lines = []
+    seen = set()
+    for list_id, kind in wanted:
+        if list_id in seen:
+            continue
+        seen.add(list_id)
+        if list_id in present:
+            continue
+        lines.append(
+            f"{kind} list {list_id} has no members in the store; "
+            "import it with: python tools/ingest_followers.py "
+            f"--db {db_path} --file FILE --list {kind} --list-id {list_id}"
+        )
+    if lines:
+        raise ValueError("\n".join(lines))
+
+
 def member_ids(conn, list_ids):
     if not list_ids:
         return set()
@@ -392,6 +435,7 @@ def main(argv=None):
         conn = open_readonly(args.db)
         try:
             rows = read_accounts(conn)
+            require_imported_lists(conn, config, args.db)
             protected = member_ids(conn, config["protected_list_ids"])
             dormant = member_ids(conn, [config["dormant_list_id"]])
         finally:
