@@ -223,6 +223,8 @@ def test_null_required_timestamp_fails(tmp_path):
     assert completed.returncode == 1
     assert completed.stderr == ""
     assert completed.stdout.splitlines() == [
+        "missing column: accounts.i_muted",
+        "missing column: accounts.i_blocked",
         "missing column: posts.reference_type",
         "bad timestamp: accounts.first_seen row 1 is null",
     ]
@@ -278,6 +280,8 @@ def test_missing_column_fails(tmp_path):
     assert completed.returncode == 1
     assert completed.stderr == ""
     assert completed.stdout.splitlines() == [
+        "missing column: accounts.i_muted",
+        "missing column: accounts.i_blocked",
         "missing column: accounts.last_seen",
         "missing column: posts.reference_type",
     ]

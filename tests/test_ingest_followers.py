@@ -73,6 +73,8 @@ def test_ingest_creates_rows_and_reingest_is_idempotent(tmp_path):
         "x_user_id",
         "follows_me",
         "i_follow",
+        "i_muted",
+        "i_blocked",
         "verified",
         "followers_count",
         "following_count",
@@ -211,3 +213,90 @@ def test_incomplete_follower_page_does_not_clear_follows_me(tmp_path):
     assert completed.stdout == ""
     assert completed.stderr.strip() == "follower list is incomplete; load all pages"
     assert PAGE1.read_bytes() == page1_bytes
+
+
+@pytest.mark.parametrize(
+    ("list_kind", "flag"),
+    [("muted", "i_muted"), ("blocked", "i_blocked")],
+)
+def test_account_missing_from_later_mute_or_block_list_is_cleared(tmp_path, list_kind, flag):
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, "followers", "2026-01-01")
+    marked = run_ingest(db, DAY1, list_kind, "2026-01-02")
+    assert marked["list"] == list_kind
+    assert marked["upserted"] == 3
+    assert marked["cleared"] == 0
+    later = run_ingest(db, DAY2, list_kind, "2026-01-03")
+    assert later["cleared"] == 1
+    assert later["upserted"] == 2
+
+    conn = sqlite3.connect(db)
+    gone = conn.execute(
+        """
+        SELECT follows_me, i_follow, i_muted, i_blocked
+        FROM accounts WHERE handle = 'sample_user_2'
+        """
+    ).fetchone()
+    assert gone == (1, 0, 0, 0)
+    still = conn.execute(
+        """
+        SELECT follows_me, i_follow, i_muted, i_blocked
+        FROM accounts WHERE handle = 'sample_user_1'
+        """
+    ).fetchone()
+    if flag == "i_muted":
+        assert still == (1, 0, 1, 0)
+    else:
+        assert still == (1, 0, 0, 1)
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    ("list_kind", "message"),
+    [
+        ("muted", "muted list is incomplete; load all pages"),
+        ("blocked", "blocked list is incomplete; load all pages"),
+    ],
+)
+def test_incomplete_mute_or_block_page_does_not_clear(tmp_path, list_kind, message):
+    page_bytes = PAGE1.read_bytes()
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, list_kind, "2026-01-01")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--file",
+            str(PAGE1),
+            "--list",
+            list_kind,
+            "--date",
+            "2026-01-02",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    conn = sqlite3.connect(db)
+    rows = conn.execute(
+        """
+        SELECT x_user_id, i_muted, i_blocked
+        FROM accounts ORDER BY x_user_id
+        """
+    ).fetchall()
+    snapshots = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+    conn.close()
+
+    assert rows == [
+        ("1001", 1 if list_kind == "muted" else 0, 1 if list_kind == "blocked" else 0),
+        ("1002", 1 if list_kind == "muted" else 0, 1 if list_kind == "blocked" else 0),
+        ("1003", 1 if list_kind == "muted" else 0, 1 if list_kind == "blocked" else 0),
+    ], completed.stdout
+    assert snapshots == 3
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.strip() == message
+    assert PAGE1.read_bytes() == page_bytes

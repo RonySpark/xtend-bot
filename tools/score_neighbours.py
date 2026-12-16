@@ -84,7 +84,19 @@ def score_sets(conn, since, until):
     return originals, non_reposts, unknown
 
 
-def rank_posts(conn, post_ids, weights):
+def muted_or_blocked_ids(conn):
+    names = {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}
+    flags = [name for name in ("i_muted", "i_blocked") if name in names]
+    if not flags:
+        return set()
+    where = " OR ".join(f"{name} = 1" for name in flags)
+    return {
+        row["x_user_id"]
+        for row in conn.execute(f"SELECT x_user_id FROM accounts WHERE {where}")
+    }
+
+
+def rank_posts(conn, post_ids, weights, hidden):
     totals = {}
 
     def bucket(user_id, handle):
@@ -121,6 +133,8 @@ def rank_posts(conn, post_ids, weights):
             )
         )
         for row in rows:
+            if row["x_user_id"] in hidden:
+                continue
             if row["author_user_id"] == row["x_user_id"]:
                 continue
             person = bucket(row["x_user_id"], row["handle"])
@@ -184,10 +198,11 @@ def rank_posts(conn, post_ids, weights):
 
 def score(conn, since, until, weights):
     originals, non_reposts, unknown = score_sets(conn, since, until)
+    hidden = muted_or_blocked_ids(conn)
     return {
         "unknown_posts": unknown,
-        "standalone_originals": rank_posts(conn, originals, weights),
-        "non_reposts": rank_posts(conn, non_reposts, weights),
+        "standalone_originals": rank_posts(conn, originals, weights, hidden),
+        "non_reposts": rank_posts(conn, non_reposts, weights, hidden),
     }
 
 

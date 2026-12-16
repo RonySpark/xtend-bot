@@ -6,7 +6,7 @@ This repo is a tool chest. Each tool does one job from the command line and uses
 
 ## Store
 
-`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, and `engagements`. The ingest tools create the database file and apply that schema. On an older file, ingest adds `posts.reference_type` when that column is missing. Rows already in `posts` keep a null `reference_type` until you load their posts page again.
+`schema.sql` holds the tables. This version has `accounts`, `snapshots`, `posts`, and `engagements`. The ingest tools create the database file and apply that schema. On an older file, ingest adds `posts.reference_type` when that column is missing, and adds `accounts.i_muted` and `accounts.i_blocked` as 0 when those columns are missing. Rows already in `posts` keep a null `reference_type` until you load their posts page again. Accounts already in the file stay with both flags at 0 until you load a mute or block list.
 
 ## Run the tests
 
@@ -17,19 +17,19 @@ python -m pytest
 
 The tests use made-up accounts such as `sample_user_1`. They do not use the network.
 
-## Load a followers or following file
+## Load a followers, following, mute, or block file
 
-Save the full followers or following list as one JSON file, then run:
+Save the full followers, following, mute, or block list as one JSON file, then run:
 
 ```bash
 python tools/ingest_followers.py --db xtend.db --file tests/fixtures/followers_day1.json --list followers
 ```
 
-Use `--list following` for a following list. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file and the same day keeps the same row counts.
+Use `--list following` for a following list, `--list muted` for accounts the owner has muted, and `--list blocked` for accounts the owner has blocked. `--list muted` turns on `i_muted`. `--list blocked` turns on `i_blocked`. The tool does not record who muted or blocked the owner. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file and the same day keeps the same row counts.
 
 A file whose `meta.next_token` is set is one page, not the full list. The command exits with an error and leaves the database unchanged. Load all pages into the file and leave out `next_token`.
 
-An account that was in an earlier full list and is missing from a later one is stored with that relationship turned off.
+An account that was in an earlier full list and is missing from a later one is stored with that relationship turned off. A snapshot row stores `follows_me` and `i_follow`. Mute and block stay on the account.
 
 `skills/ingest-followers/SKILL.md` says when a bot should run the tool and what the JSON means.
 
@@ -60,6 +60,10 @@ python tools/score_neighbours.py --db xtend.db --since 2026-01-01T00:00:00Z --un
 ```
 
 The command reads the database and does not change it. It prints one JSON object with two lists. `standalone_originals` ranks accounts that engaged with posts whose `reference_type` is none. `non_reposts` ranks accounts that engaged with every post where `is_repost` is 0. Both lists use the same weights and the same reply cap. A plain repost is in neither list. At most 3 distinct replies from one account on one post count. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. They multiply a predicted probability in the ranker, not a count of engagements.
+
+A received report or "not interested" is not a count penalty: X's negative signals scale a predicted probability, they are not counts.
+
+Accounts with `i_muted` or `i_blocked` set are left out of both lists before any score is added. A database that has neither column ranks every account.
 
 `unknown_posts` counts in-window posts with `is_repost` 0 whose `reference_type` is null. When the column is missing, every in-window non-repost is unknown. Unknown posts are left out of `standalone_originals` and included in `non_reposts`.
 
