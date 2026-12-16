@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load a saved X API v2 followers or following response into the SQLite store."""
+"""Load a saved X API v2 followers, following, mute, or block response into the SQLite store."""
 
 import argparse
 import json
@@ -12,7 +12,16 @@ SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema.sql"
 LIST_FLAGS = {
     "followers": "follows_me",
     "following": "i_follow",
+    "muted": "i_muted",
+    "blocked": "i_blocked",
 }
+INCOMPLETE_LIST = {
+    "followers": "follower",
+    "following": "following",
+    "muted": "muted",
+    "blocked": "blocked",
+}
+ACCOUNT_FLAGS = ("follows_me", "i_follow", "i_muted", "i_blocked")
 
 
 def as_count(value, where):
@@ -65,7 +74,7 @@ def read_users(path, list_kind):
         raise ValueError("JSON root must be an object")
     meta = payload.get("meta")
     if isinstance(meta, dict) and meta.get("next_token"):
-        name = "follower" if list_kind == "followers" else "following"
+        name = INCOMPLETE_LIST.get(list_kind, "user")
         raise ValueError(f"{name} list is incomplete; load all pages")
     if "data" not in payload:
         if isinstance(meta, dict) and meta.get("result_count") == 0:
@@ -81,6 +90,18 @@ def read_users(path, list_kind):
     return [parse_user(item, index) for index, item in enumerate(data)]
 
 
+def add_account_flag(conn, name):
+    present = {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}
+    if name in present:
+        return
+    conn.execute(
+        f"""
+        ALTER TABLE accounts ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0
+        CHECK ({name} IN (0, 1))
+        """
+    )
+
+
 def apply_schema(conn):
     if not SCHEMA_PATH.is_file():
         raise ValueError(f"schema not found: {SCHEMA_PATH}")
@@ -93,6 +114,8 @@ def apply_schema(conn):
             CHECK (reference_type IN ('reply', 'quote', 'none'))
             """
         )
+    add_account_flag(conn, "i_muted")
+    add_account_flag(conn, "i_blocked")
 
 
 def connect(db_path):
@@ -111,15 +134,14 @@ def dedupe_users(users):
 
 
 def upsert_account(conn, user, flag, snapshot_date):
-    follows_me = 1 if flag == "follows_me" else 0
-    i_follow = 1 if flag == "i_follow" else 0
+    flags = {name: 1 if name == flag else 0 for name in ACCOUNT_FLAGS}
     conn.execute(
         f"""
         INSERT INTO accounts (
-            handle, x_user_id, follows_me, i_follow, verified,
+            handle, x_user_id, follows_me, i_follow, i_muted, i_blocked, verified,
             followers_count, following_count, last_post_at,
             first_seen, last_seen
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (x_user_id) DO UPDATE SET
             handle = excluded.handle,
             {flag} = 1,
@@ -132,8 +154,10 @@ def upsert_account(conn, user, flag, snapshot_date):
         (
             user["handle"],
             user["x_user_id"],
-            follows_me,
-            i_follow,
+            flags["follows_me"],
+            flags["i_follow"],
+            flags["i_muted"],
+            flags["i_blocked"],
             user["verified"],
             user["followers_count"],
             user["following_count"],
@@ -163,7 +187,7 @@ def write_snapshot(conn, account_id, snapshot_date):
 
 def ingest(conn, users, list_kind, snapshot_date):
     if list_kind not in LIST_FLAGS:
-        raise ValueError("list must be followers or following")
+        raise ValueError("list must be followers, following, muted, or blocked")
     flag = LIST_FLAGS[list_kind]
     users = dedupe_users(users)
     with conn:
@@ -230,7 +254,7 @@ def snapshot_date_from_arg(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Load a saved X API v2 followers or following response into the SQLite store."
+            "Load a saved X API v2 followers, following, mute, or block response into the SQLite store."
         )
     )
     parser.add_argument("--db", required=True, help="SQLite database file to create or update")
@@ -239,7 +263,10 @@ def main(argv=None):
         "--list",
         required=True,
         choices=tuple(LIST_FLAGS),
-        help="followers updates follows_me; following updates i_follow",
+        help=(
+            "followers updates follows_me; following updates i_follow; "
+            "muted updates i_muted; blocked updates i_blocked"
+        ),
     )
     parser.add_argument("--date", help="Snapshot date YYYY-MM-DD (default: today UTC)")
     args = parser.parse_args(argv)

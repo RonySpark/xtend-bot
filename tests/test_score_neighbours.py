@@ -645,3 +645,188 @@ def test_ingested_reply_and_quote_stay_out_of_originals(tmp_path):
         ("1203", 5.0),
         ("1201", 0.708),
     ]
+
+
+def user_page(users):
+    return {
+        "data": [
+            {
+                "id": user_id,
+                "username": handle,
+                "name": handle,
+                "description": "Synthetic account used in tests.",
+                "verified": False,
+                "public_metrics": {
+                    "followers_count": 1,
+                    "following_count": 1,
+                    "tweet_count": 1,
+                    "listed_count": 0,
+                },
+            }
+            for user_id, handle in users
+        ],
+        "meta": {"result_count": len(users)},
+    }
+
+
+def test_skill_says_reports_are_not_count_penalties():
+    line = (
+        'A received report or "not interested" is not a count penalty: '
+        "X's negative signals scale a predicted probability, they are not counts."
+    )
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert line in skill
+    assert line in readme
+
+
+def test_muted_and_blocked_accounts_are_absent_from_ranking(tmp_path):
+    posts = tmp_path / "posts.json"
+    reply = tmp_path / "reply.json"
+    quote = tmp_path / "quote.json"
+    like = tmp_path / "like.json"
+    muted = tmp_path / "muted.json"
+    blocked = tmp_path / "blocked.json"
+    write_json(
+        posts,
+        {
+            "data": [
+                {
+                    "id": "2001",
+                    "text": "Synthetic post.",
+                    "author_id": "1000",
+                    "created_at": "2026-01-03T15:04:05.000Z",
+                }
+            ],
+            "includes": {
+                "users": [
+                    {"id": "1000", "username": "sample_owner", "verified": False}
+                ]
+            },
+        },
+    )
+    write_json(
+        reply,
+        {
+            "data": [
+                {
+                    "id": "3101",
+                    "text": "Synthetic reply.",
+                    "author_id": "1001",
+                    "created_at": "2026-01-03T16:00:00.000Z",
+                    "referenced_tweets": [{"type": "replied_to", "id": "2001"}],
+                }
+            ],
+            "includes": {
+                "users": [
+                    {"id": "1001", "username": "sample_user_1", "verified": False}
+                ]
+            },
+        },
+    )
+    write_json(
+        quote,
+        {
+            "data": [
+                {
+                    "id": "3201",
+                    "text": "Synthetic quote.",
+                    "author_id": "1002",
+                    "created_at": "2026-01-03T17:00:00.000Z",
+                    "referenced_tweets": [{"type": "quoted", "id": "2001"}],
+                }
+            ],
+            "includes": {
+                "users": [
+                    {"id": "1002", "username": "sample_user_2", "verified": False}
+                ]
+            },
+        },
+    )
+    write_json(like, user_page([("1003", "sample_user_3")]))
+    write_json(muted, user_page([("1001", "sample_user_1")]))
+    write_json(blocked, user_page([("1002", "sample_user_2")]))
+
+    db = tmp_path / "xtend.db"
+    ingest_posts = ROOT / "tools" / "ingest_posts.py"
+    ingest_followers = ROOT / "tools" / "ingest_followers.py"
+    commands = [
+        [sys.executable, str(ingest_posts), "--db", str(db), "--file", str(posts), "--kind", "posts", "--owner", "1000", "--date", "2026-01-03"],
+        [sys.executable, str(ingest_posts), "--db", str(db), "--file", str(reply), "--kind", "reply", "--post", "2001", "--date", "2026-01-03"],
+        [sys.executable, str(ingest_posts), "--db", str(db), "--file", str(quote), "--kind", "quote", "--post", "2001", "--date", "2026-01-03"],
+        [sys.executable, str(ingest_posts), "--db", str(db), "--file", str(like), "--kind", "like", "--post", "2001", "--date", "2026-01-03"],
+    ]
+    for command in commands:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert completed.returncode == 0, completed.stderr
+
+    before = run_score(db)
+    assert before.returncode == 0, before.stderr
+    before_payload = json.loads(before.stdout)
+    ranked_before = [
+        (row["rank"], row["x_user_id"], row["handle"], row["score"])
+        for row in before_payload["standalone_originals"]
+    ]
+    assert ranked_before == [
+        (1, "1001", "sample_user_1", 5.0),
+        (2, "1002", "sample_user_2", 5.0),
+        (3, "1003", "sample_user_3", 0.708),
+    ]
+    assert [
+        (row["rank"], row["x_user_id"], row["score"])
+        for row in before_payload["non_reposts"]
+    ] == [(rank, user_id, score) for rank, user_id, _handle, score in ranked_before]
+
+    for list_kind, path in (("muted", muted), ("blocked", blocked)):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ingest_followers),
+                "--db",
+                str(db),
+                "--file",
+                str(path),
+                "--list",
+                list_kind,
+                "--date",
+                "2026-01-04",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+
+    conn = sqlite3.connect(db)
+    flags = conn.execute(
+        """
+        SELECT x_user_id, i_muted, i_blocked
+        FROM accounts ORDER BY x_user_id
+        """
+    ).fetchall()
+    conn.close()
+    assert flags == [
+        ("1000", 0, 0),
+        ("1001", 1, 0),
+        ("1002", 0, 1),
+        ("1003", 0, 0),
+    ]
+
+    after_bytes = db.read_bytes()
+    after = run_score(db)
+    assert after.returncode == 0, after.stderr
+    after_payload = json.loads(after.stdout)
+    expected = [(1, "1003", "sample_user_3", 0.708)]
+    assert [
+        (row["rank"], row["x_user_id"], row["handle"], row["score"])
+        for row in after_payload["standalone_originals"]
+    ] == expected
+    assert [
+        (row["rank"], row["x_user_id"], row["handle"], row["score"])
+        for row in after_payload["non_reposts"]
+    ] == expected
+    assert "1001" not in after.stdout
+    assert "1002" not in after.stdout
+    assert "sample_user_1" not in after.stdout
+    assert "sample_user_2" not in after.stdout
+    assert db.read_bytes() == after_bytes
