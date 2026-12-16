@@ -225,7 +225,10 @@ def test_null_required_timestamp_fails(tmp_path):
     assert completed.stdout.splitlines() == [
         "missing column: accounts.i_muted",
         "missing column: accounts.i_blocked",
+        "missing column: accounts.description",
+        "missing column: accounts.last_post_checked_at",
         "missing column: posts.reference_type",
+        "missing table: list_members",
         "bad timestamp: accounts.first_seen row 1 is null",
     ]
 
@@ -282,8 +285,11 @@ def test_missing_column_fails(tmp_path):
     assert completed.stdout.splitlines() == [
         "missing column: accounts.i_muted",
         "missing column: accounts.i_blocked",
+        "missing column: accounts.description",
+        "missing column: accounts.last_post_checked_at",
         "missing column: accounts.last_seen",
         "missing column: posts.reference_type",
+        "missing table: list_members",
     ]
 
 
@@ -298,6 +304,7 @@ def test_empty_database_reports_missing_tables(tmp_path):
         "missing table: snapshots",
         "missing table: posts",
         "missing table: engagements",
+        "missing table: list_members",
     ]
 
 

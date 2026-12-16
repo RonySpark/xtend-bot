@@ -1,0 +1,6 @@
+{
+  "data": [
+    {"id": "3014", "username": "sample_muted", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 5, "following_count": 2}}
+  ],
+  "meta": {"result_count": 1}
+}

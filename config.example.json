@@ -1,0 +1,8 @@
+{
+  "protected_list_ids": ["protected-list-id-1", "protected-list-id-2"],
+  "dormant_list_id": "dormant-list-id",
+  "never_suggest": ["sample_never_suggest"],
+  "big_account_followers": 100000,
+  "daily_cap": 20,
+  "round_size": 5
+}

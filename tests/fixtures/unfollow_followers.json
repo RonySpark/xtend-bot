@@ -1,0 +1,21 @@
+{
+  "data": [
+    {"id": "3001", "username": "sample_silent_2018", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 12, "following_count": 2}},
+    {"id": "3002", "username": "sample_silent_2020", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 40, "following_count": 2}},
+    {"id": "3004", "username": "sample_year_2025", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 15, "following_count": 2}},
+    {"id": "3005", "username": "sample_half_2026", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 9, "following_count": 2}},
+    {"id": "3006", "username": "sample_teslaowner", "description": "Synthetic teslaowner note.", "public_metrics": {"followers_count": 7, "following_count": 2}},
+    {"id": "3009", "username": "sample_dormant_new", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 30, "following_count": 2}},
+    {"id": "3010", "username": "sample_dormant_old", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 14, "following_count": 2}},
+    {"id": "3011", "username": "sample_needs_tesla", "description": "Synthetic Tesla fan.", "public_metrics": {"followers_count": 18, "following_count": 2}},
+    {"id": "3012", "username": "sample_protected", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 11, "following_count": 2}},
+    {"id": "3013", "username": "sample_big", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 100000, "following_count": 2}},
+    {"id": "3014", "username": "sample_muted", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 5, "following_count": 2}},
+    {"id": "3015", "username": "sample_blocked", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 6, "following_count": 2}},
+    {"id": "3016", "username": "sample_never_suggest", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 4, "following_count": 2}},
+    {"id": "3017", "username": "sample_recent_mutual", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 50, "following_count": 2}},
+    {"id": "3018", "username": "sample_almost_big", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 99999, "following_count": 2}},
+    {"id": "3019", "username": "sample_fan", "description": "Synthetic account used in tests.", "public_metrics": {"followers_count": 3, "following_count": 1}}
+  ],
+  "meta": {"result_count": 16}
+}

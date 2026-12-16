@@ -66,7 +66,13 @@ def test_ingest_creates_rows_and_reingest_is_idempotent(tmp_path):
     }
 
     conn = sqlite3.connect(db)
-    assert table_names(conn) == ["accounts", "engagements", "posts", "snapshots"]
+    assert table_names(conn) == [
+        "accounts",
+        "engagements",
+        "list_members",
+        "posts",
+        "snapshots",
+    ]
     assert columns(conn, "accounts") == [
         "id",
         "handle",
@@ -79,6 +85,8 @@ def test_ingest_creates_rows_and_reingest_is_idempotent(tmp_path):
         "followers_count",
         "following_count",
         "last_post_at",
+        "description",
+        "last_post_checked_at",
         "first_seen",
         "last_seen",
     ]
@@ -300,3 +308,150 @@ def test_incomplete_mute_or_block_page_does_not_clear(tmp_path, list_kind, messa
     assert completed.stdout == ""
     assert completed.stderr.strip() == message
     assert PAGE1.read_bytes() == page_bytes
+
+
+def run_members(db, fixture, list_kind, list_id, snapshot_date):
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--file",
+            str(fixture),
+            "--list",
+            list_kind,
+            "--list-id",
+            list_id,
+            "--date",
+            snapshot_date,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout)
+
+
+def test_protected_lists_clear_only_their_own_members(tmp_path):
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, "following", "2026-01-01")
+    first = run_members(db, DAY1, "protected", "synthetic-protected-a", "2026-01-02")
+    assert first["list"] == "protected"
+    assert first["list_id"] == "synthetic-protected-a"
+    assert first["upserted"] == 3
+    assert first["cleared"] == 0
+    run_members(db, DAY2, "protected", "synthetic-protected-b", "2026-01-03")
+    cleared = run_members(db, DAY2, "protected", "synthetic-protected-a", "2026-01-04")
+    assert cleared["cleared"] == 1
+
+    conn = sqlite3.connect(db)
+    members = conn.execute(
+        """
+        SELECT list_members.list_id, accounts.x_user_id
+        FROM list_members
+        JOIN accounts ON accounts.id = list_members.account_id
+        ORDER BY list_members.list_id, accounts.x_user_id
+        """
+    ).fetchall()
+    flags = conn.execute(
+        """
+        SELECT x_user_id, follows_me, i_follow, i_muted, i_blocked
+        FROM accounts WHERE x_user_id = '1002'
+        """
+    ).fetchone()
+    conn.close()
+    assert members == [
+        ("synthetic-protected-a", "1001"),
+        ("synthetic-protected-a", "1003"),
+        ("synthetic-protected-b", "1001"),
+        ("synthetic-protected-b", "1003"),
+    ]
+    assert flags == ("1002", 0, 1, 0, 0)
+
+
+def test_dormant_list_does_not_change_follow_flags(tmp_path):
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, "following", "2026-01-01")
+    marked = run_members(db, DAY2, "dormant", "synthetic-dormant", "2026-01-02")
+    assert marked["upserted"] == 2
+    assert marked["cleared"] == 0
+    again = run_members(db, DAY2, "dormant", "synthetic-dormant", "2026-01-02")
+    assert again["cleared"] == 0
+    assert again["snapshots"] == marked["snapshots"]
+
+    conn = sqlite3.connect(db)
+    rows = conn.execute(
+        """
+        SELECT accounts.x_user_id, accounts.i_follow, list_members.list_id
+        FROM accounts
+        LEFT JOIN list_members ON list_members.account_id = accounts.id
+        ORDER BY accounts.x_user_id
+        """
+    ).fetchall()
+    conn.close()
+    assert rows == [
+        ("1001", 1, "synthetic-dormant"),
+        ("1002", 1, None),
+        ("1003", 1, "synthetic-dormant"),
+    ]
+
+
+def test_incomplete_protected_page_does_not_clear_members(tmp_path):
+    db = tmp_path / "xtend.db"
+    run_members(db, DAY1, "protected", "synthetic-protected-a", "2026-01-01")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--file",
+            str(PAGE1),
+            "--list",
+            "protected",
+            "--list-id",
+            "synthetic-protected-a",
+            "--date",
+            "2026-01-02",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    conn = sqlite3.connect(db)
+    count = conn.execute("SELECT COUNT(*) FROM list_members").fetchone()[0]
+    conn.close()
+    assert count == 3
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.strip() == "protected list is incomplete; load all pages"
+
+
+def test_list_id_is_rejected_on_a_follow_list(tmp_path):
+    db = tmp_path / "xtend.db"
+    run_ingest(db, DAY1, "followers", "2026-01-01")
+    before = db.read_bytes()
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--db",
+            str(db),
+            "--file",
+            str(DAY2),
+            "--list",
+            "followers",
+            "--list-id",
+            "synthetic-protected-a",
+            "--date",
+            "2026-01-02",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 1
+    assert "--list-id" in completed.stderr
+    assert db.read_bytes() == before
