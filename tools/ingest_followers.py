@@ -51,7 +51,7 @@ def parse_user(item, index):
     }
 
 
-def read_users(path):
+def read_users(path, list_kind):
     file_path = Path(path)
     try:
         text = file_path.read_text(encoding="utf-8")
@@ -63,14 +63,16 @@ def read_users(path):
         raise ValueError(f"invalid JSON in {file_path}: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError("JSON root must be an object")
+    meta = payload.get("meta")
+    if isinstance(meta, dict) and meta.get("next_token"):
+        name = "follower" if list_kind == "followers" else "following"
+        raise ValueError(f"{name} list is incomplete; load all pages")
     if "data" not in payload:
-        meta = payload.get("meta")
         if isinstance(meta, dict) and meta.get("result_count") == 0:
             return []
         raise ValueError("JSON has no data array")
     data = payload["data"]
     if data is None:
-        meta = payload.get("meta")
         if isinstance(meta, dict) and meta.get("result_count") == 0:
             return []
         raise ValueError("JSON data is empty")
@@ -243,7 +245,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         snapshot_date = snapshot_date_from_arg(args.date)
-        users = read_users(args.file)
+        users = read_users(args.file, args.list)
         conn = connect(args.db)
         try:
             summary = ingest(conn, users, args.list, snapshot_date)

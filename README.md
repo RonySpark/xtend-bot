@@ -19,13 +19,15 @@ The tests use made-up accounts such as `sample_user_1`. They do not use the netw
 
 ## Load a followers or following file
 
-Save a raw X API v2 response, then run:
+Save the full followers or following list as one JSON file, then run:
 
 ```bash
 python tools/ingest_followers.py --db xtend.db --file tests/fixtures/followers_day1.json --list followers
 ```
 
-Use `--list following` for a following response. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file and the same day keeps the same row counts.
+Use `--list following` for a following list. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file and the same day keeps the same row counts.
+
+A file whose `meta.next_token` is set is one page, not the full list. The command exits with an error and leaves the database unchanged. Load all pages into the file and leave out `next_token`.
 
 An account that was in an earlier full list and is missing from a later one is stored with that relationship turned off.
 
