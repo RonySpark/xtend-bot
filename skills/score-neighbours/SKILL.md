@@ -6,7 +6,7 @@ Input:
 
     python tools/score_neighbours.py --db DB --since UTC --until UTC [--like-weight N] [--repost-weight N] [--quote-weight N] [--reply-weight N]
 
-`--since` is inclusive and `--until` is exclusive. Both are ISO 8601 UTC. The window is the post's `created_at`. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. In the ranker those coefficients multiply a predicted probability, not a count of engagements. A printed score is rounded to 3 decimals. Rank uses the exact sum.
+`--since` is inclusive and `--until` is exclusive. Both are ISO 8601 UTC. The window is the post's `created_at`. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 7.0, and reply 5.0), reused as a local heuristic. In the ranker those coefficients multiply a predicted probability, not a count of engagements. The defaults are pinned to x-algorithm `706805eb`, [home-mixer/params/param.rs](https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/home-mixer/params/param.rs#L551) line 551, [vm-ranker/params.rs](https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/vm-ranker/params.rs#L47) line 47, and [xai-value-model/scoring.rs](https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/xai-value-model/scoring.rs#L203) line 203. A printed score is rounded to 3 decimals. Rank uses the exact sum.
 
 A received report or "not interested" is not a count penalty: X's negative signals scale a predicted probability, they are not counts.
 
