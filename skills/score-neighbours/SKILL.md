@@ -6,7 +6,7 @@ Input:
 
     python tools/score_neighbours.py --db DB --since UTC --until UTC [--like-weight N] [--repost-weight N] [--quote-weight N] [--reply-weight N]
 
-`--since` is inclusive and `--until` is exclusive. Both are ISO 8601 UTC. The window is the post's `created_at`. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 5.0, and reply 5.0), reused as a local heuristic. In the ranker those coefficients multiply a predicted probability, not a count of engagements. A printed score is rounded to 3 decimals. Rank uses the exact sum.
+`--since` is inclusive and `--until` is exclusive. Both are ISO 8601 UTC. The window is the post's `created_at`. Default weights are X's home-mixer probability coefficients (like 0.708, repost 1.0, quote 7.0, and reply 5.0), reused as a local heuristic. In the ranker those coefficients multiply a predicted probability, not a count of engagements. A printed score is rounded to 3 decimals. Rank uses the exact sum.
 
 A received report or "not interested" is not a count penalty: X's negative signals scale a predicted probability, they are not counts.
 

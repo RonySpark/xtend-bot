@@ -11,27 +11,27 @@ SINCE = "2026-01-01T00:00:00Z"
 UNTIL = "2026-01-06T00:00:00Z"
 
 # Local sum. Coefficients are home-mixer probability weights
-# (like 0.708, repost 1.0, quote 5.0, reply 5.0), not points per engagement.
+# (like 0.708, repost 1.0, quote 7.0, reply 5.0), not points per engagement.
 # The window is [since, until). A plain repost adds nothing, and the post's
 # author does not score on their own post. Displayed scores are rounded to
 # 3 decimals. Rank uses the exact sum.
 #
-# sample_user_1: 1*0.708 + min(4, 3)*5.0 + 1*5.0 = 0.708 + 15 + 5 = 20.708.
+# sample_user_1: 1*0.708 + min(4, 3)*5.0 + 1*7.0 = 0.708 + 15 + 7 = 22.708.
 #   A like on plain repost 2002 adds 0. A like on 2009, after the window, adds 0.
 # sample_user_4: 2*5.0 + 2*5.0 = 20.0.
-# sample_user_3: 2*5.0 = 10.0. A like on plain repost 2002 adds 0.
+# sample_user_3: 2*7.0 = 14.0. A like on plain repost 2002 adds 0.
+# sample_user_6: 1*7.0 = 7.0.
 # sample_user_2: 1*1.0 + 1*5.0 = 6.0.
 #   A like on 2010, whose created_at equals until, adds 0.
 # sample_user_5: 1*5.0 = 5.0.
-# sample_user_6: 1*5.0 = 5.0.
 # Equal scores rank the larger reply-plus-quote count first, then the smaller
-# x_user_id. Both have 1, so sample_user_5 ranks above sample_user_6.
+# x_user_id.
 RANKED = [
         {
             "rank": 1,
             "x_user_id": "1001",
             "handle": "sample_user_1",
-            "score": 20.708,
+            "score": 22.708,
             "likes": 1,
             "reposts": 0,
             "quotes": 1,
@@ -51,7 +51,7 @@ RANKED = [
             "rank": 3,
             "x_user_id": "1003",
             "handle": "sample_user_3",
-            "score": 10.0,
+            "score": 14.0,
             "likes": 0,
             "reposts": 0,
             "quotes": 2,
@@ -59,6 +59,16 @@ RANKED = [
         },
         {
             "rank": 4,
+            "x_user_id": "1006",
+            "handle": "sample_user_6",
+            "score": 7.0,
+            "likes": 0,
+            "reposts": 0,
+            "quotes": 1,
+            "replies": 0,
+        },
+        {
+            "rank": 5,
             "x_user_id": "1002",
             "handle": "sample_user_2",
             "score": 6.0,
@@ -68,7 +78,7 @@ RANKED = [
             "replies": 1,
         },
         {
-            "rank": 5,
+            "rank": 6,
             "x_user_id": "1005",
             "handle": "sample_user_5",
             "score": 5.0,
@@ -77,22 +87,12 @@ RANKED = [
             "quotes": 0,
             "replies": 1,
         },
-        {
-            "rank": 6,
-            "x_user_id": "1006",
-            "handle": "sample_user_6",
-            "score": 5.0,
-            "likes": 0,
-            "reposts": 0,
-            "quotes": 1,
-            "replies": 0,
-        },
     ]
 
 EXPECTED = {
     "since": SINCE,
     "until": UNTIL,
-    "weights": {"like": 0.708, "repost": 1.0, "quote": 5.0, "reply": 5.0},
+    "weights": {"like": 0.708, "repost": 1.0, "quote": 7.0, "reply": 5.0},
     "reply_cap": 3,
     "unknown_posts": 0,
     "standalone_originals": RANKED,
@@ -411,9 +411,9 @@ def test_originals_omit_replies_quotes_and_unknown(tmp_path):
         ("1106", 0.708),
     ]
     assert [(row["x_user_id"], row["score"], row["likes"], row["quotes"], row["replies"]) for row in payload["non_reposts"]] == [
+        ("1103", 7.0, 0, 1, 0),
         ("1106", 5.708, 1, 0, 1),
         ("1102", 5.0, 0, 0, 1),
-        ("1103", 5.0, 0, 1, 0),
         ("1101", 0.708, 1, 0, 0),
         ("1104", 0.708, 1, 0, 0),
     ]
@@ -641,8 +641,8 @@ def test_ingested_reply_and_quote_stay_out_of_originals(tmp_path):
         ("1201", 0.708)
     ]
     assert [(row["x_user_id"], row["score"]) for row in payload["non_reposts"]] == [
+        ("1203", 7.0),
         ("1202", 5.0),
-        ("1203", 5.0),
         ("1201", 0.708),
     ]
 
@@ -768,8 +768,8 @@ def test_muted_and_blocked_accounts_are_absent_from_ranking(tmp_path):
         for row in before_payload["standalone_originals"]
     ]
     assert ranked_before == [
-        (1, "1001", "sample_user_1", 5.0),
-        (2, "1002", "sample_user_2", 5.0),
+        (1, "1002", "sample_user_2", 7.0),
+        (2, "1001", "sample_user_1", 5.0),
         (3, "1003", "sample_user_3", 0.708),
     ]
     assert [
