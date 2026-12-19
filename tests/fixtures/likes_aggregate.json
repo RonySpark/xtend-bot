@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "id": "1001",
+      "username": "sample_user_1",
+      "like_count": 2
+    },
+    {
+      "id": "1002",
+      "username": "sample_user_2",
+      "like_count": 1
+    }
+  ],
+  "meta": {
+    "result_count": 2
+  }
+}

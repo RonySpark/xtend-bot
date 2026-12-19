@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "id": "1005",
+      "name": "Sample User Five",
+      "username": "sample_user_5",
+      "description": "Synthetic account used in tests.",
+      "verified": false,
+      "public_metrics": {
+        "followers_count": 7,
+        "following_count": 3,
+        "tweet_count": 1,
+        "listed_count": 0
+      }
+    }
+  ],
+  "meta": {
+    "result_count": 1
+  }
+}
