@@ -12,6 +12,10 @@ from ingest_followers import apply_schema
 
 ENGAGEMENT_KINDS = ("like", "repost", "quote", "reply")
 REFERENCE_TYPES = {"quote": "quoted", "reply": "replied_to"}
+AGGREGATE_LIKE_KEYS = ("like_count", "likes", "liker_count", "like_total")
+AGGREGATE_LIKES = (
+    "aggregate like totals cannot be loaded; save liking_users pages per post"
+)
 
 
 def as_count(value, where):
@@ -192,8 +196,21 @@ def read_posts(path, owner_id):
     return owner, list(seen.values())
 
 
+def refuse_aggregate_likes(payload, where="JSON"):
+    if any(key in payload for key in AGGREGATE_LIKE_KEYS):
+        raise ValueError(AGGREGATE_LIKES)
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return
+    for index, item in enumerate(data):
+        if isinstance(item, dict) and any(key in item for key in AGGREGATE_LIKE_KEYS):
+            raise ValueError(f"{where} data[{index}] is aggregate like totals")
+
+
 def read_engagements(path, kind, x_post_id):
     payload = read_payload(path)
+    if kind == "like":
+        refuse_aggregate_likes(payload)
     data = read_data(payload)
     if kind in ("like", "repost"):
         users = dedupe_users(

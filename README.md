@@ -53,6 +53,16 @@ python tools/ingest_posts.py --db xtend.db --file tests/fixtures/likes_page.json
 
 `--kind` is `like`, `repost`, `quote`, or `reply`. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file keeps the same row counts. A page does not remove rows that are absent from that file. Each reply and each quote keeps its own post id, so two from the same account on one post are two rows. Likes and reposts stay one row per account per post.
 
+A like page is one `GET /2/tweets/:id/liking_users` response for that post. Save every page. Load each page with `--kind like` and `--post`, or import a directory of those pages:
+
+```bash
+python tools/import_liking_users.py --db xtend.db --dir likes --out likes_ready --date 2026-01-03
+```
+
+Name the first page `{x_post_id}.json` and each later page `{x_post_id}.page2.json`, `{x_post_id}.page3.json`, and so on. A page with `meta.next_token` needs the next file. `--out` writes one combined liking_users page per post in the shape `ingest_posts.py` already accepts. Aggregate like totals, with a count per account and no post id, are refused. The tool does not invent which post a like belonged to.
+
+`skills/import-liking-users/SKILL.md` says when a bot should run the tool and what the JSON means.
+
 A plain repost is stored with `is_repost` 1 and `reference_type` none. The owner's reply is `reference_type` reply, and the owner's quote is `reference_type` quote. A post with no reply and no quote is `reference_type` none. A null `reference_type` means that row has not been loaded since the column was added. Load the saved posts page again to fill it. A post absent from that page stays null. An engagement page whose post is not already in the store is refused, and no engagement row is written.
 
 `skills/ingest-posts/SKILL.md` says when a bot should run the tool and what the JSON means.
