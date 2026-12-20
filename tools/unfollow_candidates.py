@@ -13,8 +13,10 @@ TWO_YEAR_DAYS = 730
 ONE_YEAR_DAYS = 365
 HALF_YEAR_DAYS = 182
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-LOOK_WORDS = re.compile(r"\b(?:tesla|spacex|xai)\b", re.IGNORECASE)
 GROUP_ORDER = ("silence", "no_follow_back", "dormant")
+EASY_GROUP_ORDER = ("no_follow_back", "silence", "dormant")
+SILENCE_BUCKETS = {"2y+": 0, "1-2y": 1, "6-12m": 2}
+DECISION_LISTS = ("unfollowed", "keep", "kept", "parked", "dormant_friends")
 CONFIG_KEYS = (
     "protected_list_ids",
     "dormant_list_id",
@@ -70,10 +72,41 @@ def silence_bucket(days):
     return None
 
 
-def needs_look(description):
+def word_match(description, term):
+    if not isinstance(term, str) or term == "":
+        return False
+    return re.search(r"\b" + re.escape(term) + r"\b", description, re.IGNORECASE) is not None
+
+
+def look_lists(config):
+    if not config:
+        return [], [], []
+    return (
+        config.get("needs_look_keywords") or [],
+        config.get("needs_look_patterns") or [],
+        config.get("needs_look_pairs") or [],
+    )
+
+
+def needs_look(description, config=None):
     if not description:
         return False
-    return LOOK_WORDS.search(description) is not None
+    keywords, patterns, pairs = look_lists(config)
+    for keyword in keywords:
+        if word_match(description, keyword):
+            return True
+    for pattern in patterns:
+        compiled = pattern if hasattr(pattern, "search") else re.compile(pattern, re.IGNORECASE)
+        if compiled.search(description) is not None:
+            return True
+    for pair in pairs:
+        pair_keywords = pair.get("keywords") or []
+        roles = pair.get("roles") or []
+        if any(word_match(description, keyword) for keyword in pair_keywords) and any(
+            word_match(description, role) for role in roles
+        ):
+            return True
+    return False
 
 
 def extra_hold_flags(account):
@@ -132,6 +165,46 @@ def load_config(path):
         raise ValueError("daily_cap must be an integer")
     if isinstance(size, bool) or not isinstance(size, int) or size < 1:
         raise ValueError("round_size must be an integer")
+    keywords = payload.get("needs_look_keywords", [])
+    patterns = payload.get("needs_look_patterns", [])
+    pairs = payload.get("needs_look_pairs", [])
+    if (
+        not isinstance(keywords, list)
+        or not all(isinstance(item, str) and item != "" for item in keywords)
+    ):
+        raise ValueError("needs_look_keywords must be a list of strings")
+    if (
+        not isinstance(patterns, list)
+        or not all(isinstance(item, str) and item != "" for item in patterns)
+    ):
+        raise ValueError("needs_look_patterns must be a list of strings")
+    compiled = []
+    for index, pattern in enumerate(patterns):
+        try:
+            compiled.append(re.compile(pattern, re.IGNORECASE))
+        except re.error as exc:
+            raise ValueError(f"needs_look_patterns[{index}] is not a valid regex") from exc
+    if not isinstance(pairs, list):
+        raise ValueError("needs_look_pairs must be a list")
+    clean_pairs = []
+    for index, pair in enumerate(pairs):
+        if not isinstance(pair, dict):
+            raise ValueError(f"needs_look_pairs[{index}] must be an object")
+        pair_keywords = pair.get("keywords")
+        roles = pair.get("roles")
+        if (
+            not isinstance(pair_keywords, list)
+            or not pair_keywords
+            or not all(isinstance(item, str) and item != "" for item in pair_keywords)
+        ):
+            raise ValueError(f"needs_look_pairs[{index}].keywords must be a list of strings")
+        if (
+            not isinstance(roles, list)
+            or not roles
+            or not all(isinstance(item, str) and item != "" for item in roles)
+        ):
+            raise ValueError(f"needs_look_pairs[{index}].roles must be a list of strings")
+        clean_pairs.append({"keywords": pair_keywords, "roles": roles})
     return {
         "protected_list_ids": protected,
         "dormant_list_id": dormant,
@@ -139,12 +212,15 @@ def load_config(path):
         "big_account_followers": big,
         "daily_cap": cap,
         "round_size": size,
+        "needs_look_keywords": keywords,
+        "needs_look_patterns": compiled,
+        "needs_look_pairs": clean_pairs,
     }
 
 
-def account_flags(account, dormant_ids):
+def account_flags(account, dormant_ids, config):
     flags = []
-    if needs_look(account.get("description")):
+    if needs_look(account.get("description"), config):
         flags.append("needs_look")
     flags.extend(extra_hold_flags(account))
     if str(account["x_user_id"]) in dormant_ids:
@@ -195,7 +271,7 @@ def classify(account, protected_ids, dormant_ids, config, as_of):
         follows_back = "no"
     else:
         follows_back = "unknown"
-    flags = account_flags(account, dormant_ids)
+    flags = account_flags(account, dormant_ids, config)
     if followers is None:
         flags.append("unknown_followers")
     return {
@@ -214,21 +290,131 @@ def classify(account, protected_ids, dormant_ids, config, as_of):
     }
 
 
-def sort_key(item):
-    if item["days"] is None:
-        return (GROUP_ORDER.index(item["group"]), 1, 0, item["tie"])
-    return (GROUP_ORDER.index(item["group"]), 0, -item["days"], item["tie"])
+def follow_rank(item):
+    if item["follows_back"] == "no":
+        return 0
+    return 1
 
 
-def build_report(rows, protected_ids, dormant_ids, config, as_of):
+def follower_rank(item):
+    text = item["followers"]
+    if text == "":
+        return (1, 0)
+    return (0, int(text))
+
+
+def sort_key(item, easiest_first=False):
+    missing = 1 if item["days"] is None else 0
+    days_key = 0 if item["days"] is None else -item["days"]
+    if not easiest_first:
+        return (GROUP_ORDER.index(item["group"]), missing, days_key, item["tie"])
+    return (
+        EASY_GROUP_ORDER.index(item["group"]),
+        SILENCE_BUCKETS.get(item["bucket"], 0),
+        follow_rank(item),
+        missing,
+        days_key,
+        follower_rank(item),
+        item["tie"],
+    )
+
+
+def normalize_handle(value):
+    text = value.strip()
+    if text.startswith("@"):
+        text = text[1:]
+    return text.casefold()
+
+
+def decision_entry(item, where):
+    handles = []
+    user_ids = []
+    if isinstance(item, str):
+        raw = item.strip()
+        if raw == "":
+            raise ValueError(f"{where} needs handle, username, or user_id")
+        handles.append(normalize_handle(raw))
+        return handles, user_ids
+    if not isinstance(item, dict):
+        raise ValueError(f"{where} must be a handle or object")
+    raw_handle = item.get("handle")
+    if raw_handle is None:
+        raw_handle = item.get("username")
+    raw_id = item.get("user_id")
+    if raw_id is None:
+        raw_id = item.get("x_user_id")
+    if raw_handle is None and raw_id is None:
+        raise ValueError(f"{where} needs handle, username, or user_id")
+    if raw_handle is not None:
+        if not isinstance(raw_handle, str) or raw_handle.strip() == "":
+            raise ValueError(f"{where} needs handle, username, or user_id")
+        handle = normalize_handle(raw_handle)
+        if handle == "":
+            raise ValueError(f"{where} needs handle, username, or user_id")
+        handles.append(handle)
+    if raw_id is not None:
+        if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int)):
+            raise ValueError(f"{where} user_id must be a string or integer")
+        user_id = str(raw_id).strip()
+        if user_id == "":
+            raise ValueError(f"{where} user_id must be a string or integer")
+        user_ids.append(user_id)
+    return handles, user_ids
+
+
+def load_decisions(path):
+    file_path = Path(path)
+    try:
+        payload = json.loads(file_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ValueError(f"decisions not found: {file_path}") from exc
+    except OSError as exc:
+        raise ValueError(f"decisions are not readable: {file_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON in {file_path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("decisions root must be an object")
+    handles = set()
+    user_ids = set()
+    for key in DECISION_LISTS:
+        if key not in payload:
+            continue
+        items = payload[key]
+        if not isinstance(items, list):
+            raise ValueError(f"decisions {key} must be a list")
+        for index, item in enumerate(items):
+            found_handles, found_ids = decision_entry(item, f"decisions {key}[{index}]")
+            handles |= set(found_handles)
+            user_ids |= set(found_ids)
+    return {"handles": handles, "user_ids": user_ids}
+
+
+def build_report(
+    rows,
+    protected_ids,
+    dormant_ids,
+    config,
+    as_of,
+    easiest_first=False,
+    excluded_handles=None,
+    excluded_user_ids=None,
+):
     protected = {str(item) for item in protected_ids}
     dormant = {str(item) for item in dormant_ids}
+    excluded = {normalize_handle(item) for item in (excluded_handles or []) if item}
+    excluded_ids = {str(item) for item in (excluded_user_ids or []) if str(item) != ""}
     items = []
     for account in rows:
+        handle = account.get("handle") or ""
+        user_id = str(account.get("x_user_id") or "")
+        if handle and normalize_handle(handle) in excluded:
+            continue
+        if user_id and user_id in excluded_ids:
+            continue
         item = classify(account, protected, dormant, config, as_of)
         if item is not None:
             items.append(item)
-    items.sort(key=sort_key)
+    items.sort(key=lambda item: sort_key(item, easiest_first))
     grouped = {name: [] for name in GROUP_ORDER}
     held = []
     for item in items:
@@ -239,7 +425,8 @@ def build_report(rows, protected_ids, dormant_ids, config, as_of):
     rounds = []
     left = config["daily_cap"]
     size = config["round_size"]
-    for name in GROUP_ORDER:
+    order = EASY_GROUP_ORDER if easiest_first else GROUP_ORDER
+    for name in order:
         pool = grouped[name]
         if left <= 0 or not pool:
             continue
@@ -428,10 +615,37 @@ def main(argv=None):
     parser.add_argument("--db", required=True, help="SQLite database file to read")
     parser.add_argument("--config", required=True, help="Local config JSON")
     parser.add_argument("--as-of", help="Ranking date YYYY-MM-DD (default: today UTC)")
+    parser.add_argument(
+        "--cap",
+        type=int,
+        help="Daily pick limit. Overrides daily_cap from config, including 50 or 100.",
+    )
+    parser.add_argument(
+        "--easiest-first",
+        action="store_true",
+        help=(
+            "Put no-follow-back accounts first, then silent mutuals. "
+            "Within each bucket, prefer accounts that do not follow back."
+        ),
+    )
+    parser.add_argument(
+        "--decisions",
+        help=(
+            "Read-only JSON decisions log. Handles or user ids in unfollowed, keep, "
+            "kept, parked, or dormant_friends are left out of rounds and needs_look."
+        ),
+    )
     args = parser.parse_args(argv)
     try:
         as_of = parse_day(args.as_of, "--as-of")
         config = load_config(args.config)
+        if args.cap is not None:
+            if args.cap < 0:
+                raise ValueError("--cap must be an integer")
+            config["daily_cap"] = args.cap
+        excluded = {"handles": set(), "user_ids": set()}
+        if args.decisions:
+            excluded = load_decisions(args.decisions)
         conn = open_readonly(args.db)
         try:
             rows = read_accounts(conn)
@@ -440,7 +654,16 @@ def main(argv=None):
             dormant = member_ids(conn, [config["dormant_list_id"]])
         finally:
             conn.close()
-        report = build_report(rows, protected, dormant, config, as_of)
+        report = build_report(
+            rows,
+            protected,
+            dormant,
+            config,
+            as_of,
+            easiest_first=args.easiest_first,
+            excluded_handles=excluded["handles"],
+            excluded_user_ids=excluded["user_ids"],
+        )
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
