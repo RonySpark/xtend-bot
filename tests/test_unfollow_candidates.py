@@ -140,23 +140,66 @@ def test_silence_buckets_use_whole_utc_days():
         unfollow_candidates.days_since("yesterday", as_of)
 
 
+LOOK_CONFIG = {
+    "needs_look_keywords": ["samplecorp", "samplelabs"],
+    "needs_look_patterns": [r"\bsamplebot\b"],
+    "needs_look_pairs": [],
+}
+PAIR_CONFIG = {
+    "needs_look_keywords": [],
+    "needs_look_patterns": [],
+    "needs_look_pairs": [{"keywords": ["samplecorp"], "roles": ["engineer", "builder"]}],
+}
+
+
 @pytest.mark.parametrize(
     ("description", "expected"),
     [
-        ("Synthetic Tesla fan.", True),
-        ("synthetic tesla fan.", True),
-        ("Notes on SpaceX launches.", True),
-        ("Works near xAI.", True),
-        ("Synthetic teslaowner note.", False),
-        ("space x is two words", False),
-        ("XAIs next product", False),
-        ("x.ai is not the word", False),
+        ("Synthetic Samplecorp fan.", True),
+        ("synthetic samplecorp fan.", True),
+        ("Notes on Samplelabs launches.", True),
+        ("Working on Samplebot.", True),
+        ("Synthetic samplecorpowner note.", False),
+        ("Notes on product launches.", False),
         (None, False),
         ("", False),
     ],
 )
 def test_needs_look_is_a_word_match(description, expected):
-    assert unfollow_candidates.needs_look(description) is expected
+    assert unfollow_candidates.needs_look(description, LOOK_CONFIG) is expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("Software engineer at Samplecorp.", True),
+        ("Product builder at Samplecorp.", True),
+        ("Brand Partnerships at Samplecorp", False),
+        ("Marketing at Samplecorp.", False),
+        ("Software engineer at Othercorp.", False),
+        ("Notes on product launches.", False),
+    ],
+)
+def test_needs_look_pairs_need_keyword_and_role(description, expected):
+    assert unfollow_candidates.needs_look(description, PAIR_CONFIG) is expected
+
+
+def test_needs_look_defaults_to_empty_without_config_keywords():
+    empty = base_config()
+    assert unfollow_candidates.needs_look("Synthetic Samplecorp fan.", empty) is False
+    assert unfollow_candidates.needs_look("Software engineer at Samplecorp.", empty) is False
+    loaded = unfollow_candidates.load_config(EXAMPLE)
+    assert loaded["needs_look_keywords"] == ["samplecorp"]
+    assert loaded["needs_look_patterns"] == []
+    assert loaded["needs_look_pairs"] == [
+        {"keywords": ["samplecorp"], "roles": ["engineer", "builder"]}
+    ]
+
+
+def test_unfollow_source_has_no_hardcoded_look_companies():
+    source = ROUNDS.read_text(encoding="utf-8").casefold()
+    for word in ("tesla", "spacex", "xai", "grok"):
+        assert word not in source
 
 
 def test_equal_silence_orders_smaller_user_id_first():
@@ -178,7 +221,7 @@ def test_groups_stay_separate_and_holds_do_not_take_a_slot():
     as_of = date(2026, 12, 16)
     rows = [
         row(1, "sample_old", last_post_at="2018-01-01"),
-        row(2, "sample_held", last_post_at="2017-01-01", description="Synthetic Tesla fan."),
+        row(2, "sample_held", last_post_at="2017-01-01", description="Synthetic Samplecorp fan."),
         row(3, "sample_year", last_post_at="2025-06-01"),
         row(4, "sample_open", follows_me=0, last_post_at="2026-12-01"),
         row(5, "sample_mutual", follows_me=1, last_post_at="2026-12-01"),
@@ -190,7 +233,7 @@ def test_groups_stay_separate_and_holds_do_not_take_a_slot():
         rows,
         set(),
         {"7"},
-        base_config(daily_cap=2, round_size=5),
+        base_config(daily_cap=2, round_size=5, needs_look_keywords=["samplecorp"]),
         as_of,
     )
     assert handles(report["rounds"]) == [["sample_old", "sample_year"]]
@@ -203,7 +246,7 @@ def test_groups_stay_separate_and_holds_do_not_take_a_slot():
         rows,
         set(),
         {"7"},
-        base_config(daily_cap=20, round_size=5),
+        base_config(daily_cap=20, round_size=5, needs_look_keywords=["samplecorp"]),
         as_of,
     )
     assert handles(wide["rounds"]) == [
@@ -366,12 +409,12 @@ def test_render_lists_rounds_then_holds():
                 "sample_look",
                 last_post_at="2018-01-01",
                 followers=8,
-                description="Synthetic SpaceX note.",
+                description="Synthetic Samplecorp note.",
             ),
         ],
         set(),
         set(),
-        base_config(daily_cap=20, round_size=2),
+        base_config(daily_cap=20, round_size=2, needs_look_keywords=["samplecorp"]),
         date(2026, 12, 16),
     )
     text = unfollow_candidates.render(report, date(2026, 12, 16), base_config(round_size=2))
@@ -449,6 +492,11 @@ def test_example_config_is_placeholders_and_private_file_is_ignored():
     assert example["protected_list_ids"] == ["protected-list-id-1", "protected-list-id-2"]
     assert example["dormant_list_id"] == "dormant-list-id"
     assert example["never_suggest"] == ["sample_never_suggest"]
+    assert example["needs_look_keywords"] == ["samplecorp"]
+    assert example["needs_look_patterns"] == []
+    assert example["needs_look_pairs"] == [
+        {"keywords": ["samplecorp"], "roles": ["engineer", "builder"]}
+    ]
     assert "config.json" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
@@ -570,7 +618,7 @@ def test_cli_on_synthetic_store_ranks_rounds_and_does_not_write(tmp_path):
     assert [row["handle"] for row in rounds[0]] == [
         "sample_dormant_old",
         "sample_silent_2018",
-        "sample_teslaowner",
+        "sample_plainword",
         "sample_silent_2020",
         "sample_silent_2021",
     ]
@@ -594,7 +642,7 @@ def test_cli_on_synthetic_store_ranks_rounds_and_does_not_write(tmp_path):
     assert rounds[0][0]["followers"] == "14"
     assert rounds[0][0]["last_post"] == "2017-04-04"
     assert rounds[0][2]["flags"] == ""
-    assert [row["handle"] for row in held[0]] == ["sample_needs_tesla"]
+    assert [row["handle"] for row in held[0]] == ["sample_needs_look"]
     assert held[0][0]["flags"] == "needs_look"
     assert held[0][0]["bucket"] == "2y+"
     families = []
@@ -754,7 +802,7 @@ def test_loader_prefers_the_file_and_falls_back_to_posts(tmp_path):
                         "id": "21",
                         "username": "sample_file",
                         "last_post_at": "2020-01-01T00:00:00Z",
-                        "description": "Synthetic SpaceX note.",
+                        "description": "Synthetic Samplecorp note.",
                     }
                 ]
             }
@@ -775,7 +823,7 @@ def test_loader_prefers_the_file_and_falls_back_to_posts(tmp_path):
     ).fetchall()
     conn.close()
     assert rows == [
-        ("21", "2020-01-01T00:00:00Z", "Synthetic SpaceX note."),
+        ("21", "2020-01-01T00:00:00Z", "Synthetic Samplecorp note."),
         ("22", "2024-05-06T00:00:00Z", None),
     ]
 
@@ -835,3 +883,356 @@ def test_following_ingest_stores_description(tmp_path):
     ).fetchone()[0]
     conn.close()
     assert bio == "Synthetic account used in tests."
+
+
+def picked_handles(report):
+    return [item["handle"] for chunk in report["rounds"] for item in chunk]
+
+
+def shown_handles(report):
+    return picked_handles(report) + [item["handle"] for item in report["held"]]
+
+
+def fill_rank_store(db, accounts):
+    connect_accounts(
+        db,
+        [{"handle": item["handle"], "x_user_id": item["x_user_id"], "i_follow": 1} for item in accounts]
+        + [{"handle": "sample_member", "x_user_id": "9999", "i_follow": 0}],
+    )
+    conn = sqlite3.connect(db)
+    for item in accounts:
+        conn.execute(
+            """
+            UPDATE accounts
+            SET follows_me = ?, followers_count = ?, last_post_at = ?, description = ?
+            WHERE x_user_id = ?
+            """,
+            (
+                item.get("follows_me", 1),
+                item.get("followers", 10),
+                item.get("last_post_at", "2018-01-01"),
+                item.get("description", "Synthetic account used in tests."),
+                item["x_user_id"],
+            ),
+        )
+    member_id = conn.execute(
+        "SELECT id FROM accounts WHERE x_user_id = '9999'"
+    ).fetchone()[0]
+    for list_id in ("protected-list-id-1", "protected-list-id-2", "dormant-list-id"):
+        conn.execute(
+            "INSERT INTO list_members (list_id, account_id) VALUES (?, ?)",
+            (list_id, member_id),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_easiest_first_puts_no_follow_back_before_silent_mutuals():
+    as_of = date(2026, 12, 16)
+    rows = [
+        row(1, "sample_silent_mutual", follows_me=1, last_post_at="2018-01-01", followers=40),
+        row(2, "sample_open_recent", follows_me=0, last_post_at="2026-12-01", followers=8),
+        row(3, "sample_silent_open", follows_me=0, last_post_at="2020-01-01", followers=12),
+        row(4, "sample_year_mutual", follows_me=1, last_post_at="2025-06-01", followers=9),
+        row(5, "sample_half_mutual", follows_me=1, last_post_at="2026-04-01", followers=7),
+    ]
+    default = unfollow_candidates.build_report(
+        rows,
+        set(),
+        set(),
+        base_config(daily_cap=20, round_size=5),
+        as_of,
+    )
+    assert picked_handles(default) == [
+        "sample_silent_mutual",
+        "sample_silent_open",
+        "sample_year_mutual",
+        "sample_half_mutual",
+        "sample_open_recent",
+    ]
+    easiest = unfollow_candidates.build_report(
+        rows,
+        set(),
+        set(),
+        base_config(daily_cap=20, round_size=5),
+        as_of,
+        easiest_first=True,
+    )
+    assert picked_handles(easiest) == [
+        "sample_open_recent",
+        "sample_silent_open",
+        "sample_silent_mutual",
+        "sample_year_mutual",
+        "sample_half_mutual",
+    ]
+    assert handles(easiest["rounds"])[0] == ["sample_open_recent"]
+    assert easiest["rounds"][1][0]["bucket"] == "2y+"
+
+
+def test_easiest_first_prefers_lower_followers_when_dates_match():
+    as_of = date(2026, 12, 16)
+    rows = [
+        row(1, "sample_more_followers", follows_me=1, last_post_at="2018-01-01", followers=50),
+        row(2, "sample_fewer_followers", follows_me=1, last_post_at="2018-01-01", followers=5),
+    ]
+    default = unfollow_candidates.build_report(
+        rows,
+        set(),
+        set(),
+        base_config(),
+        as_of,
+    )
+    assert picked_handles(default) == ["sample_more_followers", "sample_fewer_followers"]
+    easiest = unfollow_candidates.build_report(
+        rows,
+        set(),
+        set(),
+        base_config(),
+        as_of,
+        easiest_first=True,
+    )
+    assert picked_handles(easiest) == ["sample_fewer_followers", "sample_more_followers"]
+
+
+def test_cli_easiest_first_reorders_synthetic_store(tmp_path):
+    db = tmp_path / "synthetic.db"
+    build_synthetic_store(db)
+    before = db.read_bytes()
+    default = run_tool(
+        ROUNDS,
+        ["--db", str(db), "--config", str(EXAMPLE), "--as-of", AS_OF],
+    )
+    assert default.returncode == 0, default.stderr
+    default_rounds = [
+        rows for title, rows in parse_sections(default.stdout) if title.startswith("Round ")
+    ]
+    assert default_rounds[0][0]["handle"] == "sample_dormant_old"
+    easiest = run_tool(
+        ROUNDS,
+        [
+            "--db",
+            str(db),
+            "--config",
+            str(EXAMPLE),
+            "--as-of",
+            AS_OF,
+            "--easiest-first",
+        ],
+    )
+    assert easiest.returncode == 0, easiest.stderr
+    assert db.read_bytes() == before
+    rounds = [rows for title, rows in parse_sections(easiest.stdout) if title.startswith("Round ")]
+    assert [row["handle"] for row in rounds[0]] == [
+        "sample_recent_open",
+        "sample_unknown_open",
+    ]
+    assert rounds[0][0]["bucket"] == "no_follow_back"
+    silent = [row["handle"] for chunk in rounds[1:] for row in chunk]
+    assert silent[0] == "sample_silent_2021"
+    assert "sample_dormant_old" in silent
+    held = [rows for title, rows in parse_sections(easiest.stdout) if title == "Needs your look"]
+    assert [row["handle"] for row in held[0]] == ["sample_needs_look"]
+
+
+def test_decisions_file_excludes_handled_handles_from_rounds_and_holds(tmp_path):
+    db = tmp_path / "synthetic.db"
+    build_synthetic_store(db)
+    decisions = tmp_path / "decisions.json"
+    decisions.write_text(
+        json.dumps(
+            {
+                "unfollowed": ["sample_silent_2018", "@Sample_Year_2025"],
+                "keep": [{"handle": "sample_needs_look"}],
+                "kept": [{"username": "sample_half_2026"}],
+                "parked": ["@sample_recent_open"],
+                "dormant_friends": ["Sample_Dormant_New"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    db_before = db.read_bytes()
+    decisions_before = decisions.read_bytes()
+    omitted = run_tool(
+        ROUNDS,
+        ["--db", str(db), "--config", str(EXAMPLE), "--as-of", AS_OF],
+    )
+    assert omitted.returncode == 0, omitted.stderr
+    assert "sample_silent_2018" in omitted.stdout
+    assert "sample_needs_look" in omitted.stdout
+    completed = run_tool(
+        ROUNDS,
+        [
+            "--db",
+            str(db),
+            "--config",
+            str(EXAMPLE),
+            "--as-of",
+            AS_OF,
+            "--decisions",
+            str(decisions),
+        ],
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert db.read_bytes() == db_before
+    assert decisions.read_bytes() == decisions_before
+    text = completed.stdout
+    for hidden in (
+        "sample_silent_2018",
+        "sample_year_2025",
+        "sample_needs_look",
+        "sample_half_2026",
+        "sample_recent_open",
+        "sample_dormant_new",
+    ):
+        assert hidden not in text
+    assert "sample_silent_2020" in text
+    assert "sample_unknown_open" in text
+    sections = parse_sections(text)
+    held = [rows for title, rows in sections if title == "Needs your look"]
+    assert held == []
+
+
+def test_decisions_file_excludes_user_ids(tmp_path):
+    db = tmp_path / "synthetic.db"
+    build_synthetic_store(db)
+    decisions = tmp_path / "decisions.json"
+    decisions.write_text(
+        json.dumps(
+            {
+                "unfollowed": [{"user_id": "3001"}, {"x_user_id": "3011"}],
+                "keep": [{"user_id": "3007"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    completed = run_tool(
+        ROUNDS,
+        [
+            "--db",
+            str(db),
+            "--config",
+            str(EXAMPLE),
+            "--as-of",
+            AS_OF,
+            "--decisions",
+            str(decisions),
+        ],
+    )
+    assert completed.returncode == 0, completed.stderr
+    text = completed.stdout
+    assert "sample_silent_2018" not in text
+    assert "sample_needs_look" not in text
+    assert "sample_recent_open" not in text
+    assert "sample_silent_2020" in text
+
+
+def test_decisions_file_fails_closed_when_unreadable(tmp_path):
+    db = tmp_path / "synthetic.db"
+    build_synthetic_store(db)
+    before = db.read_bytes()
+    missing = tmp_path / "missing-decisions.json"
+    completed = run_tool(
+        ROUNDS,
+        [
+            "--db",
+            str(db),
+            "--config",
+            str(EXAMPLE),
+            "--as-of",
+            AS_OF,
+            "--decisions",
+            str(missing),
+        ],
+    )
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert "decisions" in completed.stderr.casefold()
+    bad = tmp_path / "bad-decisions.json"
+    bad.write_text("{not json", encoding="utf-8")
+    completed = run_tool(
+        ROUNDS,
+        [
+            "--db",
+            str(db),
+            "--config",
+            str(EXAMPLE),
+            "--as-of",
+            AS_OF,
+            "--decisions",
+            str(bad),
+        ],
+    )
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert "json" in completed.stderr.casefold()
+    assert db.read_bytes() == before
+    assert bad.read_text(encoding="utf-8") == "{not json"
+
+
+def test_cli_cap_override_makes_matching_rounds(tmp_path):
+    db = tmp_path / "many.db"
+    accounts = [
+        {
+            "handle": f"sample_{index}",
+            "x_user_id": str(index),
+            "follows_me": 1,
+            "followers": 10,
+            "last_post_at": "2018-01-01",
+        }
+        for index in range(1, 121)
+    ]
+    fill_rank_store(db, accounts)
+    before = db.read_bytes()
+    default = run_tool(
+        ROUNDS,
+        ["--db", str(db), "--config", str(EXAMPLE), "--as-of", AS_OF],
+    )
+    assert default.returncode == 0, default.stderr
+    assert "cap: 20\n" in default.stdout
+    assert "picked: 20\n" in default.stdout
+    default_rounds = [
+        rows for title, rows in parse_sections(default.stdout) if title.startswith("Round ")
+    ]
+    assert len(default_rounds) == 4
+    for cap, round_count in ((50, 10), (100, 20)):
+        completed = run_tool(
+            ROUNDS,
+            [
+                "--db",
+                str(db),
+                "--config",
+                str(EXAMPLE),
+                "--as-of",
+                AS_OF,
+                "--cap",
+                str(cap),
+            ],
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert f"cap: {cap}\n" in completed.stdout
+        assert f"picked: {cap}\n" in completed.stdout
+        rounds = [
+            rows for title, rows in parse_sections(completed.stdout) if title.startswith("Round ")
+        ]
+        assert len(rounds) == round_count
+        assert all(len(chunk) == 5 for chunk in rounds)
+    assert db.read_bytes() == before
+
+
+def test_help_documents_cap_easiest_first_and_decisions():
+    completed = run_tool(ROUNDS, ["--help"])
+    assert completed.returncode == 0, completed.stderr
+    text = completed.stdout
+    assert "--cap" in text
+    assert "--easiest-first" in text
+    assert "--decisions" in text
+
+
+def test_docs_mention_new_unfollow_flags():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    skill = (ROOT / "skills" / "unfollow-candidates" / "SKILL.md").read_text(encoding="utf-8")
+    for text in (readme, skill):
+        assert "--cap" in text
+        assert "--easiest-first" in text
+        assert "--decisions" in text
+        assert "needs_look_keywords" in text

@@ -4,5 +4,10 @@
   "never_suggest": ["sample_never_suggest"],
   "big_account_followers": 100000,
   "daily_cap": 20,
-  "round_size": 5
+  "round_size": 5,
+  "needs_look_keywords": ["samplecorp"],
+  "needs_look_patterns": [],
+  "needs_look_pairs": [
+    {"keywords": ["samplecorp"], "roles": ["engineer", "builder"]}
+  ]
 }
