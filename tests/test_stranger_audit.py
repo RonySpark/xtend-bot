@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "stranger_audit.py"
+SCHEMA = ROOT / "schema.sql"
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "stranger_audit_timeline.json"
 sys.path.insert(0, str(ROOT / "tools"))
 import stranger_audit  # noqa: E402
@@ -403,3 +405,555 @@ def test_verify_accepts_pinned_id_absent_from_posts_list():
     )
     assert result["unknown_ids"] == []
     assert result["cited"] == 1
+
+
+def add_account(
+    conn,
+    handle,
+    x_user_id,
+    follows_me=0,
+    i_follow=0,
+    i_muted=0,
+    i_blocked=0,
+    followers_count=None,
+    description=None,
+):
+    names = {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}
+    columns = ["handle", "x_user_id", "follows_me", "i_follow", "first_seen", "last_seen"]
+    values = [handle, x_user_id, follows_me, i_follow, "2026-01-01", "2026-01-01"]
+    optional = {
+        "i_muted": i_muted,
+        "i_blocked": i_blocked,
+        "followers_count": followers_count,
+        "description": description,
+        "verified": 0,
+    }
+    for name, value in optional.items():
+        if name in names:
+            columns.append(name)
+            values.append(value)
+    placeholders = ", ".join("?" for _ in columns)
+    conn.execute(
+        f"INSERT INTO accounts ({', '.join(columns)}) VALUES ({placeholders})",
+        values,
+    )
+
+
+def add_post(conn, x_post_id, created_at, text, is_quote=False):
+    names = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    if "reference_type" in names:
+        conn.execute(
+            """
+            INSERT INTO posts (
+                x_post_id, account_id, text, created_at, is_repost, reference_type
+            ) VALUES (?, 1, ?, ?, 0, ?)
+            """,
+            (x_post_id, text, created_at, "quote" if is_quote else "none"),
+        )
+        return
+    conn.execute(
+        """
+        INSERT INTO posts (x_post_id, account_id, text, created_at, is_repost)
+        VALUES (?, 1, ?, ?, 0)
+        """,
+        (x_post_id, text, created_at),
+    )
+
+
+def post_row(conn, x_post_id):
+    return conn.execute(
+        "SELECT id FROM posts WHERE x_post_id = ?",
+        (x_post_id,),
+    ).fetchone()[0]
+
+
+def account_row(conn, x_user_id):
+    return conn.execute(
+        "SELECT id FROM accounts WHERE x_user_id = ?",
+        (x_user_id,),
+    ).fetchone()[0]
+
+
+def add_engagement(conn, x_post_id, x_user_id, kind, source_post_id=None):
+    conn.execute(
+        """
+        INSERT INTO engagements (post_id, account_id, kind, source_post_id)
+        VALUES (?, ?, ?, ?)
+        """,
+        (post_row(conn, x_post_id), account_row(conn, x_user_id), kind, source_post_id),
+    )
+
+
+def write_clean_posts(path, posts, pinned=None):
+    payload = {
+        "profile": {
+            "username": "sample_owner",
+            "name": "Sample Owner",
+            "description": "Synthetic owner bio.",
+            "public_metrics": {"followers_count": 4, "following_count": 3},
+            "pinned_post_id": None if pinned is None else pinned["id"],
+            "id": "1000",
+        },
+        "pinned_post": pinned,
+        "posts": posts,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return payload
+
+
+def clean_post(pid, created_at, text, is_quote=False):
+    return {
+        "id": pid,
+        "created_at": created_at,
+        "text": text,
+        "url": f"https://x.com/sample_owner/status/{pid}",
+        "is_quote": is_quote,
+        "media_types": [],
+        "quoted": None,
+        "metrics": {
+            "views": 10,
+            "likes": 1,
+            "replies": 0,
+            "reposts": 0,
+            "quotes": 0,
+            "bookmarks": 0,
+        },
+        "char_length": len(text),
+        "length_bucket": "short",
+    }
+
+
+def open_store(path, older=False):
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    if older:
+        conn.executescript(
+            """
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY,
+                handle TEXT NOT NULL,
+                x_user_id TEXT NOT NULL UNIQUE,
+                follows_me INTEGER NOT NULL DEFAULT 0,
+                i_follow INTEGER NOT NULL DEFAULT 0,
+                verified INTEGER DEFAULT 0,
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL
+            );
+            CREATE TABLE posts (
+                id INTEGER PRIMARY KEY,
+                x_post_id TEXT NOT NULL UNIQUE,
+                account_id INTEGER NOT NULL REFERENCES accounts (id),
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                is_repost INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE engagements (
+                id INTEGER PRIMARY KEY,
+                post_id INTEGER NOT NULL REFERENCES posts (id),
+                account_id INTEGER NOT NULL REFERENCES accounts (id),
+                kind TEXT NOT NULL,
+                source_post_id TEXT
+            );
+            CREATE TABLE list_members (
+                id INTEGER PRIMARY KEY,
+                list_id TEXT NOT NULL,
+                account_id INTEGER NOT NULL REFERENCES accounts (id),
+                UNIQUE (list_id, account_id)
+            );
+            """
+        )
+    else:
+        conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    return conn
+
+
+def build_audience_store(path, older=False):
+    conn = open_store(path, older=older)
+    add_account(conn, "sample_owner", "1000")
+    add_account(
+        conn,
+        "sample_user_1",
+        "1001",
+        follows_me=1,
+        i_follow=1,
+        followers_count=11,
+        description="Synthetic mutual bio.",
+    )
+    add_account(
+        conn,
+        "sample_user_2",
+        "1002",
+        follows_me=1,
+        i_follow=0,
+        followers_count=8,
+        description="Synthetic follower bio.",
+    )
+    add_account(
+        conn,
+        "sample_user_3",
+        "1003",
+        follows_me=0,
+        i_follow=1,
+        followers_count=5,
+        description="Synthetic following bio.",
+    )
+    add_account(
+        conn,
+        "sample_user_4",
+        "1004",
+        follows_me=0,
+        i_follow=0,
+        followers_count=2,
+        description="Synthetic outsider bio.",
+    )
+    add_account(conn, "sample_user_5", "1005", i_muted=1)
+    add_account(conn, "sample_user_6", "1006", i_blocked=1)
+    add_post(conn, "5001", "2026-01-04T00:00:00.000Z", "Matched original post.")
+    add_post(
+        conn,
+        "5002",
+        "2026-01-03T00:00:00.000Z",
+        "Matched quote post.",
+        is_quote=True,
+    )
+    add_engagement(conn, "5001", "1001", "like")
+    for source_id in ("6101", "6102", "6103", "6104"):
+        add_engagement(conn, "5001", "1002", "reply", source_id)
+    add_engagement(conn, "5001", "1003", "quote", "6201")
+    add_engagement(conn, "5002", "1004", "like")
+    add_engagement(conn, "5001", "1005", "like")
+    add_engagement(conn, "5001", "1006", "reply", "6301")
+    add_engagement(conn, "5001", "1000", "like")
+    conn.execute(
+        "INSERT INTO list_members (list_id, account_id) VALUES (?, ?)",
+        ("sample-neighbours", account_row(conn, "1003")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def audience_clean_posts():
+    return [
+        clean_post("5001", "2026-01-04T00:00:00.000Z", "Matched original post."),
+        clean_post(
+            "5002",
+            "2026-01-03T00:00:00.000Z",
+            "Matched quote post.",
+            is_quote=True,
+        ),
+        clean_post("5003", "2026-01-02T00:00:00.000Z", "Unmatched clean post."),
+    ]
+
+
+def run_audience(clean_path, db_path, extra=None):
+    args = ["audience", str(clean_path), "--db", str(db_path)]
+    if extra:
+        args.extend(extra)
+    return run_cli(args)
+
+
+def expected_audience_summary():
+    return {
+        "clean_posts_total": 3,
+        "matched_in_db": 2,
+        "posts_with_engagements": 2,
+        "unmatched_in_db": 1,
+        "distinct_engagers": 4,
+        "weighted_score": 23.416,
+        "segments": {
+            "good_neighbours": {
+                "distinct_engagers": 3,
+                "weighted_score": 22.708,
+                "share": 0.97,
+            },
+            "mutual": {
+                "distinct_engagers": 1,
+                "weighted_score": 0.708,
+                "share": 0.03,
+            },
+            "follower_only": {
+                "distinct_engagers": 1,
+                "weighted_score": 15.0,
+                "share": 0.641,
+            },
+            "following_only": {
+                "distinct_engagers": 1,
+                "weighted_score": 7.0,
+                "share": 0.299,
+            },
+            "outsider": {
+                "distinct_engagers": 1,
+                "weighted_score": 0.708,
+                "share": 0.03,
+            },
+        },
+    }
+
+
+def test_audience_classifies_relationships_and_scores(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    neighbours = tmp_path / "neighbours.json"
+    build_audience_store(db)
+    write_clean_posts(clean_path, audience_clean_posts())
+    neighbours.write_text(
+        json.dumps(
+            {
+                "neighbours": [
+                    {"id": "1001", "username": "sample_user_1"},
+                    {"id": "1999", "username": "Sample_User_2"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = db.read_bytes()
+    completed = run_audience(
+        clean_path,
+        db,
+        ["--good-neighbours", str(neighbours), "--good-neighbours-list", "sample-neighbours"],
+    )
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["summary"] == expected_audience_summary()
+    assert [row["id"] for row in payload["top_posts"]] == ["5001", "5002"]
+    top = payload["top_posts"][0]
+    assert top["url"] == "https://x.com/sample_owner/status/5001"
+    assert top["kind"] == "original"
+    assert top["distinct_engagers"] == 3
+    assert top["weighted_score"] == 22.708
+    assert top["good_neighbour_engagers"] == 3
+    assert top["relationships"] == {
+        "mutual": 1,
+        "follower_only": 1,
+        "following_only": 1,
+        "outsider": 0,
+    }
+    assert [row["handle"] for row in top["engagers"]] == [
+        "sample_user_2",
+        "sample_user_3",
+        "sample_user_1",
+    ]
+    assert top["engagers"][0]["replies"] == 3
+    assert top["engagers"][0]["score"] == 15.0
+    assert top["engagers"][1]["quotes"] == 1
+    quote_post = payload["top_posts"][1]
+    assert quote_post["kind"] == "quote"
+    assert quote_post["weighted_score"] == 0.708
+    ranks = [
+        (
+            row["rank"],
+            row["x_user_id"],
+            row["handle"],
+            row["relationship"],
+            row["is_good_neighbour"],
+            row["score"],
+            row["replies"],
+            row["quotes"],
+            row["likes"],
+            row["posts_engaged"],
+            row["post_ids"],
+        )
+        for row in payload["top_engagers"]
+    ]
+    assert ranks == [
+        (1, "1002", "sample_user_2", "follower_only", True, 15.0, 3, 0, 0, 1, ["5001"]),
+        (2, "1003", "sample_user_3", "following_only", True, 7.0, 0, 1, 0, 1, ["5001"]),
+        (3, "1001", "sample_user_1", "mutual", True, 0.708, 0, 0, 1, 1, ["5001"]),
+        (4, "1004", "sample_user_4", "outsider", False, 0.708, 0, 0, 1, 1, ["5002"]),
+    ]
+    assert payload["top_engagers"][0]["followers_count"] == 8
+    assert payload["top_engagers"][0]["description"] == "Synthetic follower bio."
+    handles = {row["handle"] for row in payload["top_engagers"]}
+    assert "sample_user_5" not in handles
+    assert "sample_user_6" not in handles
+    assert "sample_owner" not in handles
+    assert db.read_bytes() == before
+
+
+def test_audience_matches_good_neighbours_from_flat_handles(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    neighbours = tmp_path / "neighbours.json"
+    build_audience_store(db)
+    write_clean_posts(clean_path, audience_clean_posts())
+    neighbours.write_text(json.dumps(["SAMPLE_USER_4"]), encoding="utf-8")
+    completed = run_audience(clean_path, db, ["--good-neighbours", str(neighbours)])
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    by_id = {row["x_user_id"]: row for row in payload["top_engagers"]}
+    assert by_id["1004"]["is_good_neighbour"] is True
+    assert by_id["1001"]["is_good_neighbour"] is False
+    assert payload["summary"]["segments"]["good_neighbours"]["distinct_engagers"] == 1
+
+
+def test_audience_reports_unmatched_coverage(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    build_audience_store(db)
+    write_clean_posts(clean_path, audience_clean_posts())
+    completed = run_audience(clean_path, db)
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)["summary"]
+    assert summary["clean_posts_total"] == 3
+    assert summary["matched_in_db"] == 2
+    assert summary["unmatched_in_db"] == 1
+    assert summary["posts_with_engagements"] == 2
+
+
+def test_audience_reads_older_db_missing_optional_columns(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    build_audience_store(db, older=True)
+    write_clean_posts(
+        clean_path,
+        [clean_post("5001", "2026-01-04T00:00:00.000Z", "Matched original post.")],
+    )
+    completed = run_audience(clean_path, db)
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    handles = [row["handle"] for row in payload["top_engagers"]]
+    assert "sample_user_5" in handles
+    assert "sample_user_6" in handles
+    assert payload["top_engagers"][0]["followers_count"] is None
+    assert payload["top_engagers"][0]["description"] is None
+    assert payload["summary"]["matched_in_db"] == 1
+    assert payload["summary"]["distinct_engagers"] == 5
+
+
+def test_audience_writes_json_and_markdown(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    out_json = tmp_path / "audience.json"
+    out_md = tmp_path / "audience.md"
+    neighbours = tmp_path / "neighbours.json"
+    build_audience_store(db)
+    write_clean_posts(clean_path, audience_clean_posts())
+    neighbours.write_text(
+        json.dumps([{"id": "1001", "username": "sample_user_1"}]),
+        encoding="utf-8",
+    )
+    completed = run_audience(
+        clean_path,
+        db,
+        [
+            "--good-neighbours",
+            str(neighbours),
+            "--out-json",
+            str(out_json),
+            "--out-md",
+            str(out_md),
+        ],
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == ""
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["summary"]["distinct_engagers"] == 4
+    markdown = out_md.read_text(encoding="utf-8")
+    assert "Coverage" in markdown
+    assert "Audience mix" in markdown
+    assert "Top engaged posts" in markdown
+    assert "Top engaging accounts" in markdown
+    assert "sample_user_1" in markdown
+    assert "Good Neighbour" in markdown
+    assert "Synthetic mutual bio." in markdown
+    assert "5003" not in markdown or "unmatched" in markdown.lower()
+
+
+def test_audience_includes_pinned_post_once(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    build_audience_store(db)
+    pinned = clean_post("5002", "2026-01-03T00:00:00.000Z", "Matched quote post.", True)
+    write_clean_posts(
+        clean_path,
+        [clean_post("5001", "2026-01-04T00:00:00.000Z", "Matched original post.")],
+        pinned=pinned,
+    )
+    completed = run_audience(clean_path, db)
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)["summary"]
+    assert summary["clean_posts_total"] == 2
+    assert summary["matched_in_db"] == 2
+
+
+@pytest.mark.parametrize(
+    "extra, setup, message",
+    [
+        ([], "missing-clean", "file not found"),
+        ([], "bad-clean-json", "not valid JSON"),
+        ([], "bad-clean-shape", "clean posts JSON"),
+        ([], "missing-db", "database not found"),
+        (["--good-neighbours", "MISSING"], "bad-neighbours", "not valid JSON"),
+        (["--top-posts", "0"], "ok", "--top-posts"),
+        (["--top-engagers", "-1"], "ok", "--top-engagers"),
+    ],
+)
+def test_audience_cli_errors_write_no_partial_files(tmp_path, extra, setup, message):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    out_json = tmp_path / "audience.json"
+    out_md = tmp_path / "audience.md"
+    neighbours = tmp_path / "neighbours.json"
+    build_audience_store(db)
+    write_clean_posts(clean_path, audience_clean_posts())
+    args_extra = list(extra)
+    if setup == "missing-clean":
+        clean_path = tmp_path / "missing-clean.json"
+    elif setup == "bad-clean-json":
+        clean_path.write_text("{", encoding="utf-8")
+    elif setup == "bad-clean-shape":
+        clean_path.write_text(json.dumps({"posts": "nope"}), encoding="utf-8")
+    elif setup == "missing-db":
+        db = tmp_path / "missing.db"
+    elif setup == "bad-neighbours":
+        neighbours.write_text("{", encoding="utf-8")
+        args_extra = ["--good-neighbours", str(neighbours)]
+    completed = run_audience(
+        clean_path,
+        db,
+        args_extra + ["--out-json", str(out_json), "--out-md", str(out_md)],
+    )
+    assert completed.returncode == 1
+    assert message in completed.stderr
+    assert not out_json.exists()
+    assert not out_md.exists()
+
+
+def test_audience_deduplicates_quotes_by_source_post_id(tmp_path):
+    db = tmp_path / "xtend.db"
+    clean_path = tmp_path / "clean-posts.json"
+    conn = open_store(db, older=True)
+    add_account(conn, "sample_owner", "1000")
+    add_account(conn, "sample_user_1", "1001", follows_me=1, i_follow=1)
+    add_post(conn, "5001", "2026-01-04T00:00:00.000Z", "Matched original post.")
+    add_engagement(conn, "5001", "1001", "quote", "6201")
+    add_engagement(conn, "5001", "1001", "quote", "6201")
+    conn.commit()
+    conn.close()
+    write_clean_posts(
+        clean_path,
+        [clean_post("5001", "2026-01-04T00:00:00.000Z", "Matched original post.")],
+    )
+    completed = run_audience(clean_path, db)
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["top_engagers"][0]["quotes"] == 1
+    assert payload["top_engagers"][0]["score"] == 7.0
+    assert payload["summary"]["weighted_score"] == 7.0
+
+
+def test_audience_help_lists_flags():
+    completed = run_cli(["audience", "--help"])
+    assert completed.returncode == 0, completed.stderr
+    for flag in (
+        "--db",
+        "--good-neighbours",
+        "--good-neighbours-list",
+        "--top-posts",
+        "--top-engagers",
+        "--out-json",
+        "--out-md",
+    ):
+        assert flag in completed.stdout
+
