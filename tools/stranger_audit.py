@@ -4,9 +4,12 @@
 import argparse
 import json
 import re
+import sqlite3
 import statistics
 import sys
 from pathlib import Path
+
+import score_neighbours
 
 DEFAULT_RECENT = 20
 QUOTE_SNIPPET_LEN = 80
@@ -17,6 +20,10 @@ STATUS_URL_RE = re.compile(
 )
 REQUIRED_PROFILE_FIELDS = ("username", "name", "description")
 REQUIRED_PROFILE_COUNTS = ("followers_count", "following_count")
+DEFAULT_TOP_POSTS = 15
+DEFAULT_TOP_ENGAGERS = 25
+RELATIONSHIPS = ("mutual", "follower_only", "following_only", "outsider")
+SEGMENT_ORDER = ("good_neighbours",) + RELATIONSHIPS
 
 
 def read_json(path):
@@ -762,11 +769,607 @@ def verify_command(args):
     return 0
 
 
+def column_names(conn, table):
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def table_names(conn):
+    return {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+
+
+def require_positive(value, flag):
+    if value < 1:
+        raise ValueError(f"{flag} must be at least 1")
+    return value
+
+
+def audited_posts(cleaned):
+    if not isinstance(cleaned, dict):
+        raise ValueError("clean posts JSON must be an object")
+    posts = cleaned.get("posts")
+    if not isinstance(posts, list):
+        raise ValueError("clean posts JSON posts must be a list")
+    ordered = []
+    seen = set()
+    for index, post in enumerate(posts):
+        if not isinstance(post, dict):
+            raise ValueError(f"clean posts JSON posts[{index}] must be an object")
+        pid = post.get("id")
+        if pid is None or str(pid) == "":
+            raise ValueError(f"clean posts JSON posts[{index}] needs id")
+        pid = str(pid)
+        if pid in seen:
+            continue
+        seen.add(pid)
+        ordered.append(normalize_audited_post(post, pid))
+    pinned = cleaned.get("pinned_post")
+    if isinstance(pinned, dict) and pinned.get("id") not in (None, ""):
+        pid = str(pinned["id"])
+        if pid not in seen:
+            ordered.append(normalize_audited_post(pinned, pid))
+    return ordered
+
+
+def normalize_audited_post(post, pid):
+    text = post.get("text")
+    if not isinstance(text, str):
+        text = ""
+    url = post.get("url")
+    if not isinstance(url, str) or url == "":
+        url = None
+    created_at = post.get("created_at")
+    if not isinstance(created_at, str):
+        created_at = None
+    return {
+        "id": pid,
+        "url": url,
+        "created_at": created_at,
+        "kind": "quote" if post.get("is_quote") else "original",
+        "text": text,
+        "preview": snippet(text),
+    }
+
+
+def neighbour_identity(item, where):
+    ids = set()
+    handles = set()
+    if isinstance(item, str):
+        handle = item.strip().lstrip("@")
+        if handle == "":
+            raise ValueError(f"{where} handle is empty")
+        handles.add(handle.casefold())
+        return ids, handles
+    if not isinstance(item, dict):
+        raise ValueError(f"{where} must be a handle or an object")
+    for key in ("id", "x_user_id"):
+        value = item.get(key)
+        if value not in (None, ""):
+            ids.add(str(value))
+    for key in ("username", "handle"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip() != "":
+            handles.add(value.strip().lstrip("@").casefold())
+    if not ids and not handles:
+        raise ValueError(f"{where} needs id or username")
+    return ids, handles
+
+
+def parse_good_neighbours(payload):
+    ids = set()
+    handles = set()
+    if isinstance(payload, dict):
+        rows = payload.get("neighbours")
+        if not isinstance(rows, list):
+            raise ValueError("good neighbours JSON needs a neighbours list")
+        items = rows
+        where_prefix = "neighbours"
+    elif isinstance(payload, list):
+        items = payload
+        where_prefix = "good neighbours"
+    else:
+        raise ValueError("good neighbours JSON must be an object or a list")
+    for index, item in enumerate(items):
+        item_ids, item_handles = neighbour_identity(item, f"{where_prefix}[{index}]")
+        ids.update(item_ids)
+        handles.update(item_handles)
+    return ids, handles
+
+
+def load_list_neighbours(conn, list_id):
+    if "list_members" not in table_names(conn):
+        raise ValueError("missing table: list_members")
+    ids = set()
+    handles = set()
+    for row in conn.execute(
+        """
+        SELECT accounts.x_user_id, accounts.handle
+        FROM list_members
+        JOIN accounts ON accounts.id = list_members.account_id
+        WHERE list_members.list_id = ?
+        """,
+        (list_id,),
+    ):
+        ids.add(str(row["x_user_id"]))
+        if isinstance(row["handle"], str) and row["handle"] != "":
+            handles.add(row["handle"].casefold())
+    return ids, handles
+
+
+def relationship_for(follows_me, i_follow):
+    follows_me = 1 if follows_me else 0
+    i_follow = 1 if i_follow else 0
+    if follows_me and i_follow:
+        return "mutual"
+    if follows_me:
+        return "follower_only"
+    if i_follow:
+        return "following_only"
+    return "outsider"
+
+
+def load_accounts(conn):
+    names = column_names(conn, "accounts")
+    fields = ["id", "handle", "x_user_id", "follows_me", "i_follow"]
+    for optional in ("followers_count", "description"):
+        if optional in names:
+            fields.append(optional)
+    accounts = {}
+    for row in conn.execute(f"SELECT {', '.join(fields)} FROM accounts"):
+        accounts[row["id"]] = {
+            "account_id": row["id"],
+            "handle": row["handle"],
+            "x_user_id": str(row["x_user_id"]),
+            "follows_me": row["follows_me"],
+            "i_follow": row["i_follow"],
+            "followers_count": row["followers_count"] if "followers_count" in names else None,
+            "description": row["description"] if "description" in names else None,
+            "relationship": relationship_for(row["follows_me"], row["i_follow"]),
+        }
+    return accounts
+
+
+def load_posts_by_x_id(conn):
+    posts = {}
+    for row in conn.execute(
+        """
+        SELECT posts.id, posts.x_post_id, posts.account_id, accounts.x_user_id
+        FROM posts
+        JOIN accounts ON accounts.id = posts.account_id
+        """
+    ):
+        posts[str(row["x_post_id"])] = {
+            "post_id": row["id"],
+            "author_user_id": str(row["x_user_id"]),
+        }
+    return posts
+
+
+def empty_counts():
+    return {
+        "likes": 0,
+        "reposts": 0,
+        "_quote_ids": set(),
+        "_reply_ids": set(),
+    }
+
+
+def counted_score(counts):
+    replies = min(len(counts["_reply_ids"]), score_neighbours.REPLY_CAP)
+    quotes = len(counts["_quote_ids"])
+    score_value = (
+        counts["likes"] * score_neighbours.X_WEIGHTS["like"]
+        + counts["reposts"] * score_neighbours.X_WEIGHTS["repost"]
+        + quotes * score_neighbours.X_WEIGHTS["quote"]
+        + replies * score_neighbours.X_WEIGHTS["reply"]
+    )
+    return {
+        "likes": counts["likes"],
+        "reposts": counts["reposts"],
+        "quotes": quotes,
+        "replies": replies,
+        "score": score_value,
+    }
+
+
+def collect_post_engagements(conn, matched, accounts, hidden):
+    by_post = {post["id"]: {} for post in matched}
+    if not matched:
+        return by_post
+    internal_ids = [post["db_post_id"] for post in matched]
+    placeholders = ",".join("?" for _ in internal_ids)
+    id_by_internal = {post["db_post_id"]: post["id"] for post in matched}
+    author_by_internal = {post["db_post_id"]: post["author_user_id"] for post in matched}
+    rows = conn.execute(
+        f"""
+        SELECT engagements.post_id, engagements.account_id, engagements.kind,
+               engagements.source_post_id
+        FROM engagements
+        WHERE engagements.post_id IN ({placeholders})
+        """,
+        tuple(internal_ids),
+    )
+    for row in rows:
+        account = accounts.get(row["account_id"])
+        if account is None:
+            continue
+        if account["x_user_id"] in hidden:
+            continue
+        if account["x_user_id"] == author_by_internal[row["post_id"]]:
+            continue
+        clean_id = id_by_internal[row["post_id"]]
+        bucket = by_post[clean_id].setdefault(account["x_user_id"], empty_counts())
+        kind = row["kind"]
+        if kind == "like":
+            bucket["likes"] += 1
+        elif kind == "repost":
+            bucket["reposts"] += 1
+        elif kind == "quote":
+            if row["source_post_id"] is not None:
+                bucket["_quote_ids"].add(row["source_post_id"])
+        elif kind == "reply":
+            if row["source_post_id"] is None:
+                continue
+            bucket["_reply_ids"].add(row["source_post_id"])
+    return by_post
+
+
+def share(part, whole):
+    if whole == 0:
+        return 0.0
+    return round(part / whole, score_neighbours.SCORE_DECIMALS)
+
+
+def rounded(score_value):
+    return round(float(score_value), score_neighbours.SCORE_DECIMALS)
+
+
+def engager_sort_key(row):
+    user_id = row["x_user_id"]
+    numeric = int(user_id) if user_id.isdigit() else user_id
+    return (-row["score"], -(row["replies"] + row["quotes"]), numeric)
+
+
+def post_sort_key(row):
+    pid = row["id"]
+    numeric = int(pid) if pid.isdigit() else pid
+    return (-row["weighted_score"], numeric)
+
+
+def is_good_neighbour(account, neighbour_ids, neighbour_handles):
+    if account["x_user_id"] in neighbour_ids:
+        return True
+    handle = account["handle"]
+    return isinstance(handle, str) and handle.casefold() in neighbour_handles
+
+
+def segment_row(engagers, total_score):
+    score_value = sum(row["score"] for row in engagers)
+    return {
+        "distinct_engagers": len(engagers),
+        "weighted_score": rounded(score_value),
+        "share": share(score_value, total_score),
+    }
+
+
+def build_audience_report(
+    cleaned,
+    conn,
+    neighbour_ids,
+    neighbour_handles,
+    top_posts,
+    top_engagers,
+):
+    audited = audited_posts(cleaned)
+    accounts = load_accounts(conn)
+    accounts_by_user = {row["x_user_id"]: row for row in accounts.values()}
+    hidden = {str(user_id) for user_id in score_neighbours.muted_or_blocked_ids(conn)}
+    db_posts = load_posts_by_x_id(conn)
+    matched = []
+    unmatched = 0
+    for post in audited:
+        found = db_posts.get(post["id"])
+        if found is None:
+            unmatched += 1
+            continue
+        matched.append(
+            {
+                **post,
+                "db_post_id": found["post_id"],
+                "author_user_id": found["author_user_id"],
+            }
+        )
+    per_post = collect_post_engagements(conn, matched, accounts, hidden)
+    post_rows = []
+    engager_totals = {}
+    posts_with_engagements = 0
+    for post in matched:
+        scored_engagers = []
+        for user_id, counts in per_post[post["id"]].items():
+            scored = counted_score(counts)
+            if scored["score"] <= 0:
+                continue
+            account = accounts_by_user[user_id]
+            scored_engagers.append(
+                {
+                    "x_user_id": user_id,
+                    "handle": account["handle"],
+                    "relationship": account["relationship"],
+                    "is_good_neighbour": is_good_neighbour(
+                        account, neighbour_ids, neighbour_handles
+                    ),
+                    "score": scored["score"],
+                    "likes": scored["likes"],
+                    "reposts": scored["reposts"],
+                    "quotes": scored["quotes"],
+                    "replies": scored["replies"],
+                }
+            )
+            total = engager_totals.get(user_id)
+            if total is None:
+                total = {
+                    "x_user_id": user_id,
+                    "handle": account["handle"],
+                    "relationship": account["relationship"],
+                    "is_good_neighbour": is_good_neighbour(
+                        account, neighbour_ids, neighbour_handles
+                    ),
+                    "followers_count": account["followers_count"],
+                    "description": account["description"],
+                    "score": 0.0,
+                    "likes": 0,
+                    "reposts": 0,
+                    "quotes": 0,
+                    "replies": 0,
+                    "post_ids": [],
+                    "_quote_ids": set(),
+                }
+                engager_totals[user_id] = total
+            total["score"] += scored["score"]
+            total["likes"] += scored["likes"]
+            total["reposts"] += scored["reposts"]
+            total["replies"] += scored["replies"]
+            total["_quote_ids"].update(counts["_quote_ids"])
+            total["quotes"] = len(total["_quote_ids"])
+            total["post_ids"].append(post["id"])
+        if scored_engagers:
+            posts_with_engagements += 1
+        scored_engagers.sort(key=engager_sort_key)
+        relationships = {name: 0 for name in RELATIONSHIPS}
+        for row in scored_engagers:
+            relationships[row["relationship"]] += 1
+        post_rows.append(
+            {
+                "id": post["id"],
+                "url": post["url"],
+                "created_at": post["created_at"],
+                "kind": post["kind"],
+                "preview": post["preview"],
+                "distinct_engagers": len(scored_engagers),
+                "weighted_score": rounded(sum(row["score"] for row in scored_engagers)),
+                "good_neighbour_engagers": sum(
+                    1 for row in scored_engagers if row["is_good_neighbour"]
+                ),
+                "relationships": relationships,
+                "engagers": [
+                    {
+                        "handle": row["handle"],
+                        "relationship": row["relationship"],
+                        "is_good_neighbour": row["is_good_neighbour"],
+                        "score": rounded(row["score"]),
+                        "likes": row["likes"],
+                        "reposts": row["reposts"],
+                        "quotes": row["quotes"],
+                        "replies": row["replies"],
+                    }
+                    for row in scored_engagers
+                ],
+            }
+        )
+    ranked_engagers = []
+    for row in engager_totals.values():
+        ranked_engagers.append(
+            {
+                "x_user_id": row["x_user_id"],
+                "handle": row["handle"],
+                "relationship": row["relationship"],
+                "is_good_neighbour": row["is_good_neighbour"],
+                "followers_count": row["followers_count"],
+                "description": row["description"],
+                "score": row["score"],
+                "posts_engaged": len(row["post_ids"]),
+                "likes": row["likes"],
+                "reposts": row["reposts"],
+                "quotes": row["quotes"],
+                "replies": row["replies"],
+                "post_ids": list(row["post_ids"]),
+            }
+        )
+    ranked_engagers.sort(key=engager_sort_key)
+    total_score = sum(row["score"] for row in ranked_engagers)
+    segments = {}
+    for name in SEGMENT_ORDER:
+        if name == "good_neighbours":
+            members = [row for row in ranked_engagers if row["is_good_neighbour"]]
+        else:
+            members = [row for row in ranked_engagers if row["relationship"] == name]
+        segments[name] = segment_row(members, total_score)
+    post_rows.sort(key=post_sort_key)
+    top_post_rows = post_rows[:top_posts]
+    top_engager_rows = []
+    for index, row in enumerate(ranked_engagers[:top_engagers], 1):
+        top_engager_rows.append(
+            {
+                "rank": index,
+                "x_user_id": row["x_user_id"],
+                "handle": row["handle"],
+                "relationship": row["relationship"],
+                "is_good_neighbour": row["is_good_neighbour"],
+                "followers_count": row["followers_count"],
+                "description": row["description"],
+                "score": rounded(row["score"]),
+                "posts_engaged": row["posts_engaged"],
+                "likes": row["likes"],
+                "reposts": row["reposts"],
+                "quotes": row["quotes"],
+                "replies": row["replies"],
+                "post_ids": row["post_ids"],
+            }
+        )
+    return {
+        "summary": {
+            "clean_posts_total": len(audited),
+            "matched_in_db": len(matched),
+            "posts_with_engagements": posts_with_engagements,
+            "unmatched_in_db": unmatched,
+            "distinct_engagers": len(ranked_engagers),
+            "weighted_score": rounded(total_score),
+            "segments": segments,
+        },
+        "top_posts": top_post_rows,
+        "top_engagers": top_engager_rows,
+    }
+
+
+def md_cell(value):
+    if value is None:
+        return ""
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def render_audience_markdown(report):
+    summary = report["summary"]
+    lines = [
+        "# Audience cross-check",
+        "",
+        "## Coverage",
+        "",
+        "| Metric | Count |",
+        "| --- | ---: |",
+        f"| Clean posts | {summary['clean_posts_total']} |",
+        f"| Matched in db | {summary['matched_in_db']} |",
+        f"| Posts with engagements | {summary['posts_with_engagements']} |",
+        f"| Unmatched in db | {summary['unmatched_in_db']} |",
+        f"| Distinct engagers | {summary['distinct_engagers']} |",
+        f"| Weighted score | {summary['weighted_score']} |",
+        "",
+        "## Audience mix",
+        "",
+        "| Segment | Engagers | Weighted score | Share |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for name in SEGMENT_ORDER:
+        row = summary["segments"][name]
+        lines.append(
+            f"| {name} | {row['distinct_engagers']} | {row['weighted_score']} | {row['share']} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Top engaged posts",
+            "",
+            "| Post | Kind | Engagers | Score | Good Neighbours | Preview |",
+            "| --- | --- | ---: | ---: | ---: | --- |",
+        ]
+    )
+    if not report["top_posts"]:
+        lines.append("| none |  |  |  |  |  |")
+    for post in report["top_posts"]:
+        label = post["url"] or post["id"]
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    md_cell(label),
+                    md_cell(post["kind"]),
+                    md_cell(post["distinct_engagers"]),
+                    md_cell(post["weighted_score"]),
+                    md_cell(post["good_neighbour_engagers"]),
+                    md_cell(post["preview"]),
+                ]
+            )
+            + " |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Top engaging accounts",
+            "",
+            "| Rank | Handle | Relationship | Good Neighbour | Score | Followers | Bio |",
+            "| ---: | --- | --- | --- | ---: | ---: | --- |",
+        ]
+    )
+    if not report["top_engagers"]:
+        lines.append("|  | none |  |  |  |  |  |")
+    for row in report["top_engagers"]:
+        tag = "Good Neighbour" if row["is_good_neighbour"] else ""
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    md_cell(row["rank"]),
+                    md_cell(row["handle"]),
+                    md_cell(row["relationship"]),
+                    tag,
+                    md_cell(row["score"]),
+                    md_cell(row["followers_count"]),
+                    md_cell(row["description"]),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def audience_command(args):
+    require_positive(args.top_posts, "--top-posts")
+    require_positive(args.top_engagers, "--top-engagers")
+    cleaned = read_json(args.clean_posts)
+    audited_posts(cleaned)
+    neighbour_ids = set()
+    neighbour_handles = set()
+    if args.good_neighbours:
+        neighbour_ids, neighbour_handles = parse_good_neighbours(
+            read_json(args.good_neighbours)
+        )
+    conn = score_neighbours.open_readonly(args.db)
+    try:
+        if args.good_neighbours_list:
+            list_ids, list_handles = load_list_neighbours(
+                conn, args.good_neighbours_list
+            )
+            neighbour_ids.update(list_ids)
+            neighbour_handles.update(list_handles)
+        report = build_audience_report(
+            cleaned,
+            conn,
+            neighbour_ids,
+            neighbour_handles,
+            args.top_posts,
+            args.top_engagers,
+        )
+    finally:
+        conn.close()
+    payload = json.dumps(report, indent=2) + "\n"
+    markdown = render_audience_markdown(report)
+    if args.out_json:
+        write_text(args.out_json, payload)
+    if args.out_md:
+        write_text(args.out_md, markdown)
+    if not args.out_json and not args.out_md:
+        print(payload, end="")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
             "Build a stranger-audit prompt from a saved X timeline export, "
-            "or verify that a report cites only known post URLs."
+            "verify that a report cites only known post URLs, or cross-check "
+            "those posts against stored audience engagement."
         )
     )
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -786,13 +1389,49 @@ def main(argv=None):
     verify.add_argument("clean_posts", help="Normalized JSON written by build --out-json")
     verify.add_argument("report", help="Markdown report that cites post URLs")
 
+    audience = sub.add_parser(
+        "audience",
+        help="Cross-check clean posts against stored audience engagement",
+    )
+    audience.add_argument(
+        "clean_posts", help="Normalized JSON written by build --out-json"
+    )
+    audience.add_argument("--db", required=True, help="SQLite database file to read")
+    audience.add_argument(
+        "--good-neighbours",
+        help="JSON file of Good Neighbours to mark in the report",
+    )
+    audience.add_argument(
+        "--good-neighbours-list",
+        help="list_id from list_members to mark as Good Neighbours",
+    )
+    audience.add_argument(
+        "--top-posts",
+        type=int,
+        default=DEFAULT_TOP_POSTS,
+        help="How many top engaged posts to include (default: 15)",
+    )
+    audience.add_argument(
+        "--top-engagers",
+        type=int,
+        default=DEFAULT_TOP_ENGAGERS,
+        help="How many top engaging accounts to include (default: 25)",
+    )
+    audience.add_argument("--out-json", help="Write the JSON summary to this path")
+    audience.add_argument("--out-md", help="Write the Markdown summary to this path")
+
     args = parser.parse_args(argv)
     try:
         if args.mode == "build":
             return build_command(args)
-        return verify_command(args)
+        if args.mode == "verify":
+            return verify_command(args)
+        return audience_command(args)
     except ValueError as exc:
         print(exc, file=sys.stderr)
+        return 1
+    except sqlite3.Error as exc:
+        print(f"database is not readable: {exc}", file=sys.stderr)
         return 1
 
 

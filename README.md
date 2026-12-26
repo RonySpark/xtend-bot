@@ -129,3 +129,11 @@ python3 tools/stranger_audit.py verify clean-posts.json report.md
 ```
 
 `verify` exits 0 when every cited `x.com` or `twitter.com` status id is in the clean JSON, including the pinned post. Unknown ids are listed and the command exits 1.
+
+To see which stored audience segments engaged with those cleaned posts:
+
+```bash
+python3 tools/stranger_audit.py audience clean-posts.json --db xtend.db --good-neighbours neighbours.json --good-neighbours-list sample-list --out-json audience.json --out-md audience.md
+```
+
+`audience` reads the database and does not change it. It matches clean post ids to `posts.x_post_id`, drops muted, blocked, and self-engagements, caps replies at 3, and reports coverage, relationship segments, Good Neighbours, top posts, and top engagers. `--good-neighbours` accepts `{"neighbours": [{"id": "...", "username": "..."}]}` or a flat list of handles or user objects. `--good-neighbours-list` reads one `list_id` from `list_members`. If you omit both `--out-json` and `--out-md`, the command prints the JSON summary.
