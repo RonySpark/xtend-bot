@@ -14,6 +14,7 @@ from pathlib import Path
 # https://github.com/xai-org/x-algorithm/blob/303c941ad2758d42e51c1224782d25782e9dcdb6/vm-ranker/params.rs
 # https://github.com/xai-org/x-algorithm/blob/303c941ad2758d42e51c1224782d25782e9dcdb6/xai-value-model/scoring.rs
 # FavoriteWeight -> like, RetweetWeight -> repost, QuoteWeight -> quote, ReplyWeight -> reply.
+# Omits default-on heads share, share via DM, share via copy link, follow author, and post video.
 X_WEIGHTS = {
     "like": 0.708,
     "repost": 1.0,
