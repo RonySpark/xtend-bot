@@ -203,12 +203,19 @@ def test_default_weights_match_pinned_algorithm():
     for text in (skill, readme):
         assert "quote 7.0" in text
         assert "reply 5.0" in text
-        assert "706805eb" in text
+        assert "303c941a" in text
+        assert "line 558" in text
+        assert "line 47" in text
+        assert "line 216" in text
+        assert "706805eb" not in text
+        assert "line 551" not in text
+        assert "line 203" not in text
     assert '"quote": 7.0' in source
     assert '"reply": 5.0' in source
     assert '"like": 0.708' in source
     assert '"repost": 1.0' in source
-    assert "706805eb" in source
+    assert "303c941a" in source
+    assert "706805eb" not in source
     assert "52d45989" not in source
 
 
@@ -322,47 +329,83 @@ def test_mutual_follow_does_not_change_reply_score(tmp_path):
 
     skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
     stated = (
-        "X's +15 mutual-follow reply boost applies only to original posts, "
-        "never to reply counts"
+        "X's +15 mutual-follow reply boost applies to non-reply, non-repost posts "
+        "(quotes included), never to reply counts"
     )
     assert stated in skill, stated
+    assert "only to original posts" not in skill
     for pin in (
-        "52d45989",
+        "303c941a",
         "home-mixer/params/param.rs",
         "xai-value-model/weights.rs",
-        "472-478",
-        "127-134",
+        "510-515",
+        "142-149",
     ):
         assert pin in skill, pin
+    for stale in ("52d45989", "472-478", "127-134"):
+        assert stale not in skill, stale
 
 
 def test_skill_states_out_of_network_reply_drop():
     skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     stated = "For You drops replies and reposts from authors the viewer does not follow"
-    assert stated in skill, stated
+    ancestors = (
+        "The OON filter also drops replies with no loaded ancestors, "
+        "even when the author is in-network"
+    )
     followed = (
         "A reply or repost from an account the viewer follows is also multiplied by 0.75, "
         "while an in-network original or quote is not"
     )
-    assert "74-84" not in skill, "74-84"
-    assert followed in skill, followed
-    for pin in (
-        "EnablePhoenixOonReplies",
-        "OonWeightFactor",
-        "0.75",
-        "Quotes are not removed by that filter",
-        "oon_retweet_reply_filter.rs",
-        "15-28",
-        "74-83",
-        "vm-ranker/params.rs",
-        "260-263",
-        "xai-value-model/scoring.rs",
-        "336-344",
-        "236-239",
-        "EnableOonRescoreForInNetworkRepliesRetweets",
-        "e19d150d054046b0df526ebd21ac50d818167626",
-    ):
-        assert pin in skill, pin
+    for text in (skill, readme):
+        assert stated in text, stated
+        assert ancestors in text, ancestors
+        assert "74-84" not in text, "74-84"
+        assert followed in text, followed
+        for pin in (
+            "EnablePhoenixOonReplies",
+            "OonWeightFactor",
+            "0.75",
+            "Quotes are not removed by that filter",
+            "oon_retweet_reply_filter.rs",
+            "15-28",
+            "74-83",
+            "vm-ranker/params.rs",
+            "301-306",
+            "xai-value-model/scoring.rs",
+            "416-424",
+            "277-282",
+            "EnableOonRescoreForInNetworkRepliesRetweets",
+            "303c941ad2758d42e51c1224782d25782e9dcdb6",
+        ):
+            assert pin in text, pin
+        for stale in (
+            "e19d150d",
+            "260-263",
+            "336-344",
+            "236-239",
+        ):
+            assert stale not in text, stale
+
+
+def test_docs_state_for_you_48h_cap():
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    stated = (
+        "For You drops candidates older than 48h, and the neighbour "
+        "`--since`/`--until` window is not that cap"
+    )
+    for text in (skill, readme):
+        assert stated in text, stated
+        for pin in (
+            "303c941a",
+            "home-mixer/params/config.rs",
+            "MAX_POST_AGE",
+            "age_filter.rs",
+            "17-29",
+        ):
+            assert pin in text, pin
 
 
 def run_score(db):
