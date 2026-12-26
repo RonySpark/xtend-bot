@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "id": "list-friends-1",
+      "name": "Sample Friends"
+    }
+  ],
+  "meta": {
+    "result_count": 1,
+    "next_token": "synthetic-lists-page-2"
+  }
+}
