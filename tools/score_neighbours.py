@@ -8,11 +8,11 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Probability coefficients from home-mixer param.rs @ 706805eb, reused as a local heuristic.
+# Probability coefficients from home-mixer param.rs @ 303c941a, reused as a local heuristic.
 # The ranker multiplies them by a predicted probability, not by an engagement count.
-# https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/home-mixer/params/param.rs
-# https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/vm-ranker/params.rs
-# https://github.com/xai-org/x-algorithm/blob/706805eb64838b32149655d53aad106794f71122/xai-value-model/scoring.rs
+# https://github.com/xai-org/x-algorithm/blob/303c941ad2758d42e51c1224782d25782e9dcdb6/home-mixer/params/param.rs
+# https://github.com/xai-org/x-algorithm/blob/303c941ad2758d42e51c1224782d25782e9dcdb6/vm-ranker/params.rs
+# https://github.com/xai-org/x-algorithm/blob/303c941ad2758d42e51c1224782d25782e9dcdb6/xai-value-model/scoring.rs
 # FavoriteWeight -> like, RetweetWeight -> repost, QuoteWeight -> quote, ReplyWeight -> reply.
 X_WEIGHTS = {
     "like": 0.708,
