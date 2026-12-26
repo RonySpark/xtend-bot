@@ -389,6 +389,36 @@ def test_skill_states_out_of_network_reply_drop():
             assert stale not in text, stale
 
 
+def test_docs_name_omitted_default_on_ranker_heads():
+    skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    stated = (
+        "The neighbour sum stays on the four per-user signals X's API exposes "
+        "(`like`, `repost`, `quote`, `reply`)"
+    )
+    omitted = (
+        "share 2.118, share via DM 5.0, share via copy link 20.0, "
+        "follow author 4.0"
+    )
+    differ = (
+        "Copy-link share outweighs quote in the ranker, so a local neighbour "
+        "rank can differ from For You value"
+    )
+    for text in (skill, readme):
+        assert stated in text, stated
+        assert omitted in text, omitted
+        assert "post video 25.0" in text
+        assert differ in text, differ
+        for pin in (
+            "303c941a",
+            "home-mixer/params/param.rs",
+            "544-575",
+            "583-588",
+            "303c941ad2758d42e51c1224782d25782e9dcdb6",
+        ):
+            assert pin in text, pin
+
+
 def test_docs_state_for_you_48h_cap():
     skill = (ROOT / "skills" / "score-neighbours" / "SKILL.md").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
