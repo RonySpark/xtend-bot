@@ -113,3 +113,19 @@ python tools/db_lint.py --db xtend.db
 The command reads the SQLite file and `schema.sql`. It prints one line per problem and does not change the file. Exit code 0 means the checks are clean.
 
 `skills/db-lint/SKILL.md` says when a bot should run the tool.
+
+## Stranger audit
+
+Save a timeline export with `profile`, `posts`, and optional `includes` and `reply_metadata_lookups`, then run:
+
+```bash
+python3 tools/stranger_audit.py build tests/fixtures/stranger_audit_timeline.json --out-prompt audit-prompt.md --out-json clean-posts.json --recent 20
+```
+
+The command drops replies and superseded edit drafts, keeps full `note_tweet` or `note_post` text, and writes a stranger-audit prompt plus optional normalized JSON. It does not use the network. After a report cites post URLs, check those ids:
+
+```bash
+python3 tools/stranger_audit.py verify clean-posts.json report.md
+```
+
+`verify` exits 0 when every cited `x.com` or `twitter.com` status id is in the clean JSON, including the pinned post. Unknown ids are listed and the command exits 1.

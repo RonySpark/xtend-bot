@@ -1,0 +1,152 @@
+{
+  "profile": {
+    "data": {
+      "id": "1000",
+      "username": "example_creator",
+      "name": "Example Creator",
+      "description": "Synthetic bio used only in tests.",
+      "pinned_post_id": "3001",
+      "public_metrics": {
+        "followers_count": 12,
+        "following_count": 8
+      }
+    },
+    "includes": {
+      "posts": [
+        {
+          "id": "3001",
+          "text": "Pinned synthetic post for the stranger audit.",
+          "created_at": "2026-01-01T00:00:00.000Z",
+          "public_metrics": {
+            "impression_count": 40,
+            "like_count": 4,
+            "reply_count": 1,
+            "retweet_count": 0,
+            "quote_count": 0,
+            "bookmark_count": 1
+          }
+        }
+      ]
+    }
+  },
+  "posts": [
+    {
+      "id": "3101",
+      "text": "Short original post.",
+      "created_at": "2026-01-10T12:00:00.000Z",
+      "public_metrics": {
+        "impression_count": 100,
+        "like_count": 10,
+        "reply_count": 2,
+        "retweet_count": 1,
+        "quote_count": 1,
+        "bookmark_count": 4
+      }
+    },
+    {
+      "id": "3102",
+      "text": "Quote post with a photo and a medium length body that is used to land in the medium character bucket for the audit.",
+      "created_at": "2026-01-09T12:00:00.000Z",
+      "referenced_tweets": [
+        {
+          "type": "quoted",
+          "id": "9001"
+        }
+      ],
+      "attachments": {
+        "media_keys": [
+          "media_photo_1"
+        ]
+      },
+      "public_metrics": {
+        "impression_count": 50,
+        "like_count": 5,
+        "reply_count": 0,
+        "retweet_count": 0,
+        "quote_count": 0,
+        "bookmark_count": 0
+      }
+    },
+    {
+      "id": "3103",
+      "text": "Truncated long post...",
+      "note_tweet": {
+        "text": "This is the full untruncated long post text that continues well past the short preview and keeps going until the character count is clearly above two hundred and eighty characters so the audit places it in the long bucket for a stranger reading the Posts tab. Extra sentences keep the body long enough after the truncated preview is replaced."
+      },
+      "created_at": "2026-01-08T12:00:00.000Z",
+      "attachments": {
+        "media_keys": [
+          "media_video_1"
+        ]
+      },
+      "public_metrics": {
+        "impression_count": 200,
+        "like_count": 0,
+        "reply_count": 0,
+        "retweet_count": 0,
+        "quote_count": 0,
+        "bookmark_count": 0
+      }
+    },
+    {
+      "id": "3104",
+      "text": "Older short original.",
+      "created_at": "2026-01-07T12:00:00.000Z",
+      "public_metrics": {
+        "impression_count": 10,
+        "like_count": 1,
+        "reply_count": 1,
+        "retweet_count": 0,
+        "quote_count": 0,
+        "bookmark_count": 1
+      }
+    },
+    {
+      "id": "3105",
+      "text": "@someone this is a reply that must be stripped.",
+      "created_at": "2026-01-06T12:00:00.000Z",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "3101"
+        }
+      ],
+      "in_reply_to_user_id": "1000",
+      "conversation_id": "3101",
+      "public_metrics": {
+        "impression_count": 5,
+        "like_count": 0,
+        "reply_count": 0,
+        "retweet_count": 0,
+        "quote_count": 0,
+        "bookmark_count": 0
+      }
+    }
+  ],
+  "includes": {
+    "referenced_posts": [
+      {
+        "id": "9001",
+        "text": "Quoted synthetic post from another author.",
+        "author_id": "2000"
+      }
+    ],
+    "users": [
+      {
+        "id": "2000",
+        "username": "quoted_author",
+        "name": "Quoted Author"
+      }
+    ],
+    "media": [
+      {
+        "media_key": "media_photo_1",
+        "type": "photo"
+      },
+      {
+        "media_key": "media_video_1",
+        "type": "video"
+      }
+    ]
+  }
+}
