@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "id": "list-friends-1",
+      "name": "Sample Friends",
+      "description": "People to keep."
+    },
+    {
+      "id": "list-family-1",
+      "name": "Sample Family",
+      "description": "Family accounts."
+    },
+    {
+      "id": "list-dormant-1",
+      "name": "Sample Dormant",
+      "description": "Quiet accounts."
+    },
+    {
+      "id": "list-news-1",
+      "name": "Sample News",
+      "description": "Headlines."
+    }
+  ],
+  "meta": {"result_count": 4}
+}

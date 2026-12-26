@@ -1,8 +1,31 @@
 # xtend-bot
 
-XTend keeps a creator's X followers real and grows genuine conversations.
+xtend-bot helps you see who actually engages with you, audit how your profile looks to a stranger, and trim dead follows without putting the account at risk.
 
-This repo is a tool chest. Each tool does one job from the command line and uses one shared SQLite file.
+## 2-Minute Quickstart
+
+Grok Bot users can start with no API keys and no hand-edited JSON. Setup stays read-only until you approve a later step.
+
+1. Ask Grok Bot to onboard you with `skills/onboarding/SKILL.md`.
+2. Save your full following list and your X lists as JSON files with no `meta.next_token`.
+3. Propose a draft from those files:
+
+```bash
+python3 tools/propose_config.py propose --following following.json --lists lists.json --state onboarding_state.json --out-draft config.draft.json --goal both_cautious
+```
+
+4. Read the printed rationale. Edit `config.draft.json` if you want different keep lists or holds.
+5. Commit the draft only after you accept it:
+
+```bash
+python3 tools/propose_config.py commit --draft config.draft.json --out config.json --state onboarding_state.json
+```
+
+6. Preview unfollow rounds with `python3 tools/unfollow_candidates.py --db xtend.db --config config.json`. Nothing is unfollowed until you mark accounts yourself.
+
+If setup stops midway, run `python3 tools/propose_config.py status --state onboarding_state.json` and resume from the printed stage.
+
+`config.json`, `config.draft.json`, and `onboarding_state.json` stay on your machine. Git ignores those files.
 
 ## Store
 
@@ -31,7 +54,7 @@ A file whose `meta.next_token` is set is one page, not the full list. The comman
 
 `--list protected` and `--list dormant` record membership for one list id. Pass `--list-id` with the id from your local config. Those commands do not change follow, mute, or block flags. Importing one protected list does not remove members of another list id. A `description` on a user is stored when the file includes one. A file that omits `description` leaves the stored bio.
 
-Copy `config.example.json` to `config.json` for the real list ids and handles. `config.json` is gitignored. The example file has placeholders only.
+Propose `config.json` with `tools/propose_config.py`, or copy `config.example.json` if you already know the list ids. `config.json` is gitignored. The example file has placeholders only.
 
 An account that was in an earlier full list and is missing from a later one is stored with that relationship turned off. A snapshot row stores `follows_me` and `i_follow`. Mute and block stay on the account.
 
@@ -84,6 +107,20 @@ Accounts with `i_muted` or `i_blocked` set are left out of both lists before any
 For You drops replies and reposts from authors the viewer does not follow (`EnablePhoenixOonReplies` is false). Quotes are not removed by that filter. The drop is pinned to x-algorithm `e19d150d`, [home-mixer/filters/oon_retweet_reply_filter.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/home-mixer/filters/oon_retweet_reply_filter.rs#L15-L28) lines 15-28 and [home-mixer/params/param.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/home-mixer/params/param.rs#L74-L83) lines 74-83. Out-of-network candidates that get through are multiplied by `OonWeightFactor` 0.75, pinned to [vm-ranker/params.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/vm-ranker/params.rs#L260-L263) lines 260-263 and [xai-value-model/scoring.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/xai-value-model/scoring.rs#L336-L344) lines 336-344. A reply or repost from an account the viewer follows is also multiplied by 0.75, while an in-network original or quote is not (`EnableOonRescoreForInNetworkRepliesRetweets` is true, [vm-ranker/params.rs](https://github.com/xai-org/x-algorithm/blob/e19d150d054046b0df526ebd21ac50d818167626/vm-ranker/params.rs#L236-L239) lines 236-239). The neighbour sum does not apply that factor.
 
 `skills/score-neighbours/SKILL.md` says when a bot should run the tool.
+
+## Propose a local config
+
+`tools/propose_config.py` reads saved following and list JSON. It does not call X. `propose` writes `config.draft.json` and prints a rationale for each field. A file whose `meta.next_token` is set is one page. The command exits 1 and leaves existing draft and state files unchanged.
+
+```bash
+python3 tools/propose_config.py propose --following following.json --lists lists.json --state onboarding_state.json --out-draft config.draft.json --goal both_cautious
+python3 tools/propose_config.py commit --draft config.draft.json --out config.json --state onboarding_state.json
+python3 tools/propose_config.py status --state onboarding_state.json
+```
+
+`--goal` is `cleanup`, `grow_mutuals`, or `both_cautious`. Day-1 `daily_cap` starts at 10 and `round_size` starts at 5. `commit` checks required fields and types. Caps and `round_size` must be greater than 0. An invalid draft exits 1 and leaves `config.json` unchanged. `status` prints whether setup is unfinished, which stages are done, the next stage, and a resume prompt.
+
+`skills/onboarding/SKILL.md` is the Grok Bot script for the same flow.
 
 ## Unfollow candidates
 

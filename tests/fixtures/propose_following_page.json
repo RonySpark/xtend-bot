@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "id": "4101",
+      "name": "Sample User One",
+      "username": "sample_user_1",
+      "description": "Engineer at Samplecorp. Building tools.",
+      "public_metrics": {"followers_count": 120, "following_count": 40}
+    }
+  ],
+  "meta": {
+    "result_count": 1,
+    "next_token": "synthetic-following-page-2"
+  }
+}
