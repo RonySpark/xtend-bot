@@ -16,7 +16,12 @@ REPOSTS = FIXTURES / "reposts_page.json"
 QUOTES = FIXTURES / "quotes_page.json"
 REPLIES = FIXTURES / "replies_page.json"
 REPLIES_TWO = FIXTURES / "replies_two.json"
+REPLIES_THREAD = FIXTURES / "replies_thread.json"
+REPLIES_OTHER_CONVERSATION = FIXTURES / "replies_other_conversation.json"
+REPLIES_NESTED_NO_CONVERSATION = FIXTURES / "replies_nested_no_conversation.json"
+REPLIES_SELF_THREAD = FIXTURES / "replies_self_thread.json"
 QUOTES_TWO = FIXTURES / "quotes_two.json"
+SCORE = ROOT / "tools" / "score_neighbours.py"
 LIKES_NO_VERIFIED = FIXTURES / "likes_no_verified.json"
 LIKES_VERIFIED_FALSE = FIXTURES / "likes_verified_false.json"
 DATE = "2026-01-03"
@@ -311,6 +316,147 @@ def test_two_replies_from_one_person_stay_two_rows(tmp_path):
     assert lint.stdout == ""
 
 
+def reply_rows(conn, x_post_id="2001"):
+    return conn.execute(
+        """
+        SELECT accounts.x_user_id, engagements.source_post_id
+        FROM engagements
+        JOIN posts ON posts.id = engagements.post_id
+        JOIN accounts ON accounts.id = engagements.account_id
+        WHERE posts.x_post_id = ?
+          AND engagements.kind = 'reply'
+        ORDER BY engagements.source_post_id
+        """,
+        (x_post_id,),
+    ).fetchall()
+
+
+def run_score(db):
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCORE),
+            "--db",
+            str(db),
+            "--since",
+            "2026-01-01T00:00:00Z",
+            "--until",
+            "2026-01-08T00:00:00Z",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_thread_replies_attach_to_the_root_post(tmp_path):
+    originals = {
+        path: path.read_bytes()
+        for path in (
+            REPLIES_THREAD,
+            REPLIES_OTHER_CONVERSATION,
+            REPLIES_NESTED_NO_CONVERSATION,
+            REPLIES_SELF_THREAD,
+        )
+    }
+    db = tmp_path / "xtend.db"
+    run_posts(db, POSTS, "posts", owner="1000")
+    first = run_posts(db, REPLIES_THREAD, "reply", post="2001")
+    assert first["upserted"] == 5
+    assert first["engagements"] == 5
+
+    conn = sqlite3.connect(db)
+    assert reply_rows(conn) == [
+        ("1004", "3301"),
+        ("1005", "3302"),
+        ("1004", "3303"),
+        ("1004", "3304"),
+        ("1004", "3305"),
+    ]
+    conn.close()
+
+    scored = run_score(db)
+    assert scored.returncode == 0, scored.stderr
+    payload = json.loads(scored.stdout)
+    by_id = {
+        row["x_user_id"]: row
+        for row in payload["standalone_originals"]
+    }
+    assert by_id["1004"]["replies"] == 3
+    assert by_id["1005"]["replies"] == 1
+    assert payload["reply_cap"] == 3
+
+    again = run_posts(db, REPLIES_THREAD, "reply", post="2001")
+    assert again["engagements"] == 5
+    conn = sqlite3.connect(db)
+    assert reply_rows(conn) == [
+        ("1004", "3301"),
+        ("1005", "3302"),
+        ("1004", "3303"),
+        ("1004", "3304"),
+        ("1004", "3305"),
+    ]
+    conn.close()
+
+    self_reply = run_posts(db, REPLIES_SELF_THREAD, "reply", post="2001")
+    assert self_reply["upserted"] == 1
+    conn = sqlite3.connect(db)
+    assert ("1000", "3307") in reply_rows(conn)
+    conn.close()
+    scored = run_score(db)
+    assert scored.returncode == 0, scored.stderr
+    payload = json.loads(scored.stdout)
+    handles = {row["x_user_id"] for row in payload["standalone_originals"]}
+    assert "1000" not in handles
+
+    other = run_posts(
+        db, REPLIES_OTHER_CONVERSATION, "reply", post="2001", check=False
+    )
+    assert other.returncode == 1
+    assert other.stdout == ""
+    assert other.stderr.strip() == "data[0] does not reference post 2001"
+    conn = sqlite3.connect(db)
+    assert conn.execute(
+        "SELECT 1 FROM accounts WHERE x_user_id = '1006'"
+    ).fetchone() is None
+    assert ("1006", "4401") not in reply_rows(conn)
+    conn.close()
+
+    missing = run_posts(
+        db, REPLIES_NESTED_NO_CONVERSATION, "reply", post="2001", check=False
+    )
+    assert missing.returncode == 1
+    assert missing.stdout == ""
+    assert missing.stderr.strip() == "data[0] does not reference post 2001"
+    conn = sqlite3.connect(db)
+    assert ("1005", "3306") not in reply_rows(conn)
+    assert reply_rows(conn) == [
+        ("1004", "3301"),
+        ("1005", "3302"),
+        ("1004", "3303"),
+        ("1004", "3304"),
+        ("1004", "3305"),
+        ("1000", "3307"),
+    ]
+    conn.close()
+
+    lint = run_lint(db)
+    assert lint.returncode == 0, lint.stdout
+    assert lint.stdout == ""
+    for path, original in originals.items():
+        assert path.read_bytes() == original
+
+
+def test_direct_reply_without_conversation_id_still_loads(tmp_path):
+    db = tmp_path / "xtend.db"
+    run_posts(db, POSTS, "posts", owner="1000")
+    summary = run_posts(db, REPLIES, "reply", post="2001")
+    assert summary["upserted"] == 1
+    conn = sqlite3.connect(db)
+    assert reply_rows(conn) == [("1004", "3002")]
+    conn.close()
+
+
 def write_posts(path, posts):
     path.write_text(
         json.dumps(
@@ -349,6 +495,8 @@ def test_skill_stores_reference_type():
         "reference_type",
         "A post with both `replied_to` and `quoted` is stored as reply",
         "A post that is absent from that page stays null",
+        "conversation_id",
+        "A nested reply in that conversation is stored on the root post",
     ):
         assert phrase in skill, phrase
 

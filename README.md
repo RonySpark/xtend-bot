@@ -74,7 +74,7 @@ Save a likes, reposts, quotes, or replies page for one post, then run:
 python tools/ingest_posts.py --db xtend.db --file tests/fixtures/likes_page.json --kind like --post 2001 --date 2026-01-03
 ```
 
-`--kind` is `like`, `repost`, `quote`, or `reply`. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file keeps the same row counts. A page does not remove rows that are absent from that file. Each reply and each quote keeps its own post id, so two from the same account on one post are two rows. Likes and reposts stay one row per account per post.
+`--kind` is `like`, `repost`, `quote`, or `reply`. The command prints one JSON summary. It does not change the JSON file. Running it again on the same file keeps the same row counts. A page does not remove rows that are absent from that file. Each reply and each quote keeps its own post id, so two from the same account on one post are two rows. A reply further down the thread is stored on the root post when its `conversation_id` matches `--post`. Likes and reposts stay one row per account per post.
 
 A like page is one `GET /2/tweets/:id/liking_users` response for that post. Save every page. Load each page with `--kind like` and `--post`, or import a directory of those pages:
 
