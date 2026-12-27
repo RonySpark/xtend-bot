@@ -1,0 +1,90 @@
+{
+  "data": [
+    {
+      "id": "3301",
+      "text": "Synthetic direct reply.",
+      "author_id": "1004",
+      "created_at": "2026-01-06T16:04:05.000Z",
+      "conversation_id": "2001",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "2001"
+        }
+      ]
+    },
+    {
+      "id": "3302",
+      "text": "Synthetic reply to a reply.",
+      "author_id": "1005",
+      "created_at": "2026-01-06T16:14:05.000Z",
+      "conversation_id": "2001",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "3301"
+        }
+      ]
+    },
+    {
+      "id": "3303",
+      "text": "Synthetic third-level reply.",
+      "author_id": "1004",
+      "created_at": "2026-01-06T16:24:05.000Z",
+      "conversation_id": "2001",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "3302"
+        }
+      ]
+    },
+    {
+      "id": "3304",
+      "text": "Synthetic second nested reply from the same account.",
+      "author_id": "1004",
+      "created_at": "2026-01-06T16:34:05.000Z",
+      "conversation_id": "2001",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "3301"
+        }
+      ]
+    },
+    {
+      "id": "3305",
+      "text": "Synthetic fourth reply from the same account.",
+      "author_id": "1004",
+      "created_at": "2026-01-06T16:44:05.000Z",
+      "conversation_id": "2001",
+      "referenced_tweets": [
+        {
+          "type": "replied_to",
+          "id": "3302"
+        }
+      ]
+    }
+  ],
+  "includes": {
+    "users": [
+      {
+        "id": "1004",
+        "name": "Sample User Four",
+        "username": "sample_user_4",
+        "description": "Synthetic account used in tests.",
+        "verified": false
+      },
+      {
+        "id": "1005",
+        "name": "Sample User Five",
+        "username": "sample_user_5",
+        "description": "Synthetic account used in tests.",
+        "verified": false
+      }
+    ]
+  },
+  "meta": {
+    "result_count": 5
+  }
+}

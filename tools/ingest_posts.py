@@ -159,6 +159,32 @@ def references_post(item, x_post_id, ref_type):
     return False
 
 
+def is_reply(item):
+    refs = item.get("referenced_tweets")
+    if not isinstance(refs, list):
+        return False
+    for ref in refs:
+        if isinstance(ref, dict) and ref.get("type") == "replied_to":
+            return True
+    return False
+
+
+def conversation_matches(item, x_post_id):
+    conversation_id = item.get("conversation_id")
+    if conversation_id is None or conversation_id == "":
+        return False
+    return str(conversation_id) == str(x_post_id)
+
+
+def engagement_belongs(item, kind, x_post_id):
+    ref_type = REFERENCE_TYPES[kind]
+    if references_post(item, x_post_id, ref_type):
+        return True
+    if kind != "reply":
+        return False
+    return is_reply(item) and conversation_matches(item, x_post_id)
+
+
 def parse_post(item, index, owner_id):
     where = f"data[{index}]"
     if not isinstance(item, dict):
@@ -218,13 +244,12 @@ def read_engagements(path, kind, x_post_id):
         )
         return [{"user": user, "source_post_id": None} for user in users]
     known = users_by_id(payload)
-    ref_type = REFERENCE_TYPES[kind]
     seen = {}
     for index, item in enumerate(data):
         where = f"data[{index}]"
         if not isinstance(item, dict):
             raise ValueError(f"{where} is not an object")
-        if not references_post(item, x_post_id, ref_type):
+        if not engagement_belongs(item, kind, x_post_id):
             raise ValueError(f"{where} does not reference post {x_post_id}")
         source_id = item.get("id")
         author_id = item.get("author_id")
