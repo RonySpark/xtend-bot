@@ -2,28 +2,21 @@
 
 xtend-bot helps you see who actually engages with you, audit how your profile looks to a stranger, and trim dead follows without putting the account at risk.
 
-## 2-Minute Quickstart
+## First session
 
-Grok Bot users can start with no API keys and no hand-edited JSON. Setup stays read-only until you approve a later step.
+Ask Grok Bot to follow `skills/onboarding/SKILL.md`. Connect your own X account with the Grok Bot X connection. Do not create or paste API keys. The first session stays read-only on X.
 
-1. Ask Grok Bot to onboard you with `skills/onboarding/SKILL.md`.
-2. Save your full following list and your X lists as JSON files with no `meta.next_token`.
-3. Propose a draft from those files:
+1. The bot says it will look at your account and show how it reads to a stranger, and that it will not change anything.
+2. It sends a short summary of your bio, recent posts, followers, following, mutuals, and who actually engages.
+3. It walks through a stranger reading of the profile, one short result at a time.
+4. It checks who engaged with those posts.
+5. Cleanup settings come up only if you ask to clean up who you follow. Each question has a default. Previews use an unsaved draft. Nothing is saved or written to X without a yes.
 
-```bash
-python3 tools/propose_config.py propose --following following.json --lists lists.json --state onboarding_state.json --out-draft config.draft.json --goal both_cautious
-```
-
-4. Read the printed rationale. Edit `config.draft.json` if you want different keep lists or holds.
-5. Commit the draft only after you accept it:
+The local tools read JSON saved in the bot's working folder. They do not call X. A dry run on the sample files needs no saved setup:
 
 ```bash
-python3 tools/propose_config.py commit --draft config.draft.json --out config.json --state onboarding_state.json
+python3 tools/stranger_audit.py build tests/fixtures/stranger_audit_timeline.json --out-prompt audit-prompt.md --out-json clean-posts.json --recent 20
 ```
-
-6. Preview unfollow rounds with `python3 tools/unfollow_candidates.py --db xtend.db --config config.json`. Nothing is unfollowed until you mark accounts yourself.
-
-If setup stops midway, run `python3 tools/propose_config.py status --state onboarding_state.json` and resume from the printed stage.
 
 `config.json`, `config.draft.json`, and `onboarding_state.json` stay on your machine. Git ignores those files.
 
@@ -124,7 +117,7 @@ python3 tools/propose_config.py status --state onboarding_state.json
 
 `--goal` is `cleanup`, `grow_mutuals`, or `both_cautious`. Day-1 `daily_cap` starts at 10 and `round_size` starts at 5. `commit` checks required fields and types. Caps and `round_size` must be greater than 0. An invalid draft exits 1 and leaves `config.json` unchanged. `status` prints whether setup is unfinished, which stages are done, the next stage, and a resume prompt.
 
-`skills/onboarding/SKILL.md` is the Grok Bot script for the same flow.
+`skills/onboarding/SKILL.md` starts with a read-only look at the account. This propose tool is only for a later cleanup draft, after the person asks to clean up who they follow.
 
 ## Unfollow candidates
 

@@ -1,47 +1,91 @@
 # onboarding
 
-Use this when a person is setting up xtend-bot for the first time, or when a saved `onboarding_state.json` shows setup is unfinished. Stay read-only on X until the person approves a later routine. Do not unfollow, follow, mute, post, or message.
+Use this on a first session, or when the person asks to look at their account again. Stay read-only on X. Do not follow, unfollow, mute, block, post, or message.
 
-## Contract
+The person should see short phone-sized messages. Do not show file names, paths, tables, or internal words such as SQLite, lint, snapshot, Day-1 draft, or config. After each result, ask what they want to see next with a card.
 
-Read-only first. Nothing changes on X without approval. Progress auto-saves in `onboarding_state.json`.
+Work only inside this bot's working folder. Do not list or search outside it. Assume a blank computer with none of the owner's files. If a previous run left files here, use them and do not bring them up. Do not compare against an old saved setup.
 
-## Recovery
+## X access
 
-Run `python3 tools/propose_config.py status --state onboarding_state.json` before you ask a new question.
+Use the person's own connected X account through the Grok Bot X connection. If it is not connected, show the connect card and wait. Never ask them to create, copy, or paste API keys or tokens.
 
-- If `incomplete` is true, offer Resume or Restart. Resume continues at `next_stage`. Restart deletes local `onboarding_state.json` and `config.draft.json` only after the person asks.
-- If a step fails, say what failed in one line, say the next action, and keep the saved stage. Do not start over.
-- If `propose` exits 1 and stderr mentions `next_token`, the saved file is one page. Load every page into one file with no `next_token`, then rerun `propose`. Existing `config.draft.json` and `onboarding_state.json` stay unchanged.
+The tools in this repo do not call X and do not take a token. They read JSON saved in the working folder. Fetch with the X connection, save each result here, then run the tools. Keep paging until a followers or following result has no next page, then save one combined file with no next-page token.
 
-## Stage 0. preflight
+Ask the connection for:
 
-Say the two-line contract. Check that the X connector can read. If `xtend.db` exists, run `python3 tools/db_lint.py --db xtend.db`. If lint fails, stop and name the first problem. If the database is missing, say that later ingest will create it.
+- the signed-in profile, with bio, follower count, following count, and pinned post
+- recent posts by that account
+- the full followers list and the full following list
+- likes, reposts, quotes, and replies on the recent posts
 
-## Stage 1. goal_capture
+Owned lists wait until the person asks to clean up who they follow.
 
-Ask one question: is the goal cleanup, grow mutuals, or a cautious mix of both? Save the answer as `--goal cleanup|grow_mutuals|both_cautious`.
+## 1. Hello
 
-## Stage 2. audit_lists
+Send one line, then start gathering. Do not ask a goal question first.
 
-Save the full following list and the owned or followed lists as JSON. Then run:
+I'll look at your X account and show you how it reads to a stranger. I won't change anything.
 
-    python3 tools/propose_config.py propose --following following.json --lists lists.json --state onboarding_state.json --out-draft config.draft.json --goal GOAL
+## 2. Baseline
 
-This command reads files and writes a draft. It does not call X. Show the JSON rationale in plain language.
+Save the profile and recent posts as one timeline file with `profile` and `posts`. Save the full followers list and the full following list. Load those lists, the posts, and the engagements on recent posts.
 
-## Stage 3. review_config
+    python3 tools/ingest_followers.py --db xtend.db --file followers.json --list followers
+    python3 tools/ingest_followers.py --db xtend.db --file following.json --list following
+    python3 tools/ingest_posts.py --db xtend.db --file posts.json --kind posts --owner USER_ID
+    python3 tools/ingest_posts.py --db xtend.db --file likes.json --kind like --post POST_ID
+    python3 tools/score_neighbours.py --db xtend.db --since START --until END
 
-Show one defaults card: keep lists, dormant list, `big_account_followers`, `daily_cap` 10, `round_size` 5, proposed `needs_look` words, and empty `never_suggest`. Ask one optional question: anything you are nervous about touching? Map answers into `never_suggest` or `needs_look_*` in the draft. After the person accepts, run:
+Use `--kind repost`, `--kind quote`, and `--kind reply` the same way for those pages. If a like result has more than one page, save each page and combine them with `python3 tools/import_liking_users.py` before loading likes.
 
-    python3 tools/propose_config.py commit --draft config.draft.json --out config.json --state onboarding_state.json
+Then send one short plain summary covering bio, recent activity, followers, following, mutuals, and who actually engages. Count mutuals from people who appear in both lists. Name a few accounts that engage, in plain words. Do not paste tool JSON.
 
-If commit exits 1, leave `config.json` unchanged and fix the named field.
+Card: see how a stranger would read the profile, or stop here.
 
-## Stage 4. dry_run
+## 3. Stranger audit
 
-Preview value with read-only commands. Build a stranger-audit prompt with `python3 tools/stranger_audit.py build`. Rank neighbours with `python3 tools/score_neighbours.py`. Print unfollow rounds with `python3 tools/unfollow_candidates.py`. Show a few candidates and a few held accounts with reasons. Do not enable a routine.
+Build the audit from the saved timeline. This command needs no saved setup.
 
-## Stage 5. activate
+    python3 tools/stranger_audit.py build timeline.json --out-prompt audit-prompt.md --out-json clean-posts.json --recent 20
 
-Ask for an explicit yes before any recurring run. Never turn a routine on by default. Keep the Day-1 cap at 10. Offer a later step to 20, then 50, then 100 only after the person agrees with recent rounds. After the first real preview, you may ask one optional line: what felt slow or unclear?
+Read the prompt yourself. Send one short result at a time: first the bio and first impression, then the pinned post, then recent posts. After each piece, a card for the next piece. If a later note cites post links, check them with `python3 tools/stranger_audit.py verify clean-posts.json report.md`.
+
+## 4. Audience cross-check
+
+Cross-check the cleaned posts against who engaged. This command needs no saved setup.
+
+    python3 tools/stranger_audit.py audience clean-posts.json --db xtend.db
+
+Say who engaged: people who follow back, followers who are not followed back, people they follow who do not follow back, and outsiders. Name a few accounts that actually show up. Do not paste the table. Then a card.
+
+## 5. Cleanup, only if they ask
+
+Do not start this unless they ask to clean up who they follow. Stay read-only on X.
+
+Ask one plain question at a time, each with a default:
+
+- I'll leave your Friends list alone. Any other lists I should always keep?
+- I'll hold anyone with 100,000 or more followers. Keep that?
+- I'll show 5 accounts at a time, and stop at 10 a day. Keep that?
+
+Save the owned lists, then write an unsaved draft from the following list and those lists:
+
+    python3 tools/propose_config.py propose --following following.json --lists lists.json --out-draft config.draft.json
+
+Load the keep lists they named, and the quiet-accounts list if the draft named one:
+
+    python3 tools/ingest_followers.py --db xtend.db --file members.json --list protected --list-id LIST_ID
+    python3 tools/ingest_followers.py --db xtend.db --file dormant.json --list dormant --list-id LIST_ID
+
+Preview rounds from the unsaved draft:
+
+    python3 tools/unfollow_candidates.py --db xtend.db --config config.draft.json
+
+If there is no quiet-accounts list, skip the rounds preview and say that in one plain line. Show a few names and why they came up, in plain words. Do not paste the table. Nothing is saved, and nothing is written to X, without a yes.
+
+If they say yes to keeping the setup, then run:
+
+    python3 tools/propose_config.py commit --draft config.draft.json --out config.json
+
+Still do not unfollow. A later routine needs its own yes.
