@@ -10,10 +10,12 @@ ROUNDS = ROOT / "tools" / "unfollow_candidates.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FOLLOWING = FIXTURES / "propose_following.json"
 FOLLOWING_PAGE = FIXTURES / "propose_following_page.json"
+FOLLOWING_LINKS = FIXTURES / "propose_following_links.json"
 LISTS = FIXTURES / "propose_lists.json"
 LISTS_PAGE = FIXTURES / "propose_lists_page.json"
 PROTECTED_MEMBERS = FIXTURES / "propose_protected_members.json"
 DORMANT_MEMBERS = FIXTURES / "propose_dormant_members.json"
+SAVED_CONFIG = FIXTURES / "propose_saved_config.json"
 
 
 def run_tool(args):
@@ -320,6 +322,69 @@ def test_commit_writes_config_and_unfollow_candidates_accepts_it(tmp_path):
     )
     assert rounds.returncode == 0, rounds.stderr
     assert "daily_cap" not in rounds.stderr
+
+
+def test_propose_keeps_saved_config_choices(tmp_path, monkeypatch):
+    saved = json.loads(SAVED_CONFIG.read_text(encoding="utf-8"))
+    (tmp_path / "config.json").write_text(
+        json.dumps(saved) + "\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    args, draft_path = propose_args(tmp_path)
+    proposed = run_tool(args)
+    assert proposed.returncode == 0, proposed.stderr
+    draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    assert draft["protected_list_ids"] == saved["protected_list_ids"]
+    assert draft["dormant_list_id"] == saved["dormant_list_id"]
+    assert draft["never_suggest"] == saved["never_suggest"]
+    assert draft["big_account_followers"] == saved["big_account_followers"]
+    assert draft["daily_cap"] == saved["daily_cap"]
+    assert draft["round_size"] == saved["round_size"]
+    assert draft["needs_look_keywords"] == saved["needs_look_keywords"]
+    assert draft["needs_look_patterns"] == saved["needs_look_patterns"]
+    assert draft["needs_look_pairs"] == saved["needs_look_pairs"]
+
+
+def test_propose_keywords_skip_links_and_keep_short_words(tmp_path):
+    args, draft_path = propose_args(tmp_path, following=FOLLOWING_LINKS)
+    proposed = run_tool(args)
+    assert proposed.returncode == 0, proposed.stderr
+    draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    keywords = draft["needs_look_keywords"]
+    assert "https" not in keywords
+    assert "http" not in keywords
+    assert "www" not in keywords
+    assert "links" not in keywords
+    assert "example" not in keywords
+    assert "sample_handle_1" not in keywords
+    assert "lab" in keywords
+    assert "notes" in keywords
+
+
+def test_propose_prints_plain_words_summary(tmp_path):
+    args, _draft = propose_args(tmp_path)
+    proposed = run_tool(args)
+    assert proposed.returncode == 0, proposed.stderr
+    summary = json.loads(proposed.stdout)
+    plain = summary["plain_summary"]
+    assert isinstance(plain, str)
+    lines = [line for line in plain.splitlines() if line.strip()]
+    assert 2 <= len(lines) <= 8
+    folded = plain.casefold()
+    for banned in (
+        ".json",
+        "needs_look",
+        "protected_list",
+        "dormant_list",
+        "never_suggest",
+        "big_account",
+        "rationale",
+        "daily_cap",
+        "round_size",
+    ):
+        assert banned not in folded
+    assert "keep" in folded or "list" in folded
+    assert "day" in folded or "daily" in folded
 
 
 def test_propose_source_has_no_hardcoded_user_niche():

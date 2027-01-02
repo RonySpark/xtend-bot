@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "id": "4201",
+      "name": "Sample User Links One",
+      "username": "sample_user_links_1",
+      "description": "Notes https://links.example/sample @sample_handle_1",
+      "public_metrics": {"followers_count": 14, "following_count": 9}
+    },
+    {
+      "id": "4202",
+      "name": "Sample User Links Two",
+      "username": "sample_user_links_2",
+      "description": "More notes https://links.example/other and www.links.example/page",
+      "public_metrics": {"followers_count": 18, "following_count": 11}
+    },
+    {
+      "id": "4203",
+      "name": "Sample User Links Three",
+      "username": "sample_user_links_3",
+      "description": "lab notes from the bench.",
+      "public_metrics": {"followers_count": 22, "following_count": 7}
+    },
+    {
+      "id": "4204",
+      "name": "Sample User Links Four",
+      "username": "sample_user_links_4",
+      "description": "lab tools and weekend photos.",
+      "public_metrics": {"followers_count": 16, "following_count": 5}
+    }
+  ],
+  "meta": {"result_count": 4}
+}
