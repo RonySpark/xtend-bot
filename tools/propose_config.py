@@ -26,7 +26,10 @@ DEFAULT_DAILY_CAP = 10
 DEFAULT_ROUND_SIZE = 5
 MAX_LOOK_KEYWORDS = 8
 MIN_KEYWORD_DOCS = 2
-TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{3,}")
+TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9]+")
+URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+HANDLE_RE = re.compile(r"@[A-Za-z0-9_]+")
+SAVED_CONFIG_PATH = "config.json"
 PROTECTED_NAME_MARKERS = (
     "friend",
     "family",
@@ -102,6 +105,84 @@ STOPWORDS = frozenset(
         "with",
         "would",
         "your",
+        "and",
+        "are",
+        "but",
+        "can",
+        "for",
+        "had",
+        "has",
+        "her",
+        "him",
+        "his",
+        "its",
+        "not",
+        "our",
+        "out",
+        "she",
+        "the",
+        "too",
+        "was",
+        "who",
+        "you",
+        "all",
+        "any",
+        "did",
+        "get",
+        "got",
+        "how",
+        "may",
+        "new",
+        "now",
+        "off",
+        "old",
+        "one",
+        "own",
+        "per",
+        "say",
+        "see",
+        "two",
+        "via",
+        "way",
+        "why",
+        "yet",
+        "am",
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "go",
+        "he",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "so",
+        "to",
+        "up",
+        "us",
+        "we",
+    }
+)
+URL_PARTS = frozenset(
+    {
+        "com",
+        "edu",
+        "gov",
+        "html",
+        "http",
+        "https",
+        "net",
+        "org",
+        "www",
     }
 )
 def utc_now():
@@ -334,10 +415,12 @@ def classify_lists(rows):
 
 
 def bio_tokens(description):
+    text = URL_RE.sub(" ", description or "")
+    text = HANDLE_RE.sub(" ", text)
     tokens = []
-    for raw in TOKEN_RE.findall(description or ""):
+    for raw in TOKEN_RE.findall(text):
         token = raw.casefold()
-        if token in STOPWORDS:
+        if token in STOPWORDS or token in URL_PARTS:
             continue
         tokens.append(token)
     return tokens
@@ -484,6 +567,77 @@ def status_payload(path):
     }
 
 
+def load_saved_config():
+    path = Path(SAVED_CONFIG_PATH)
+    if not path.exists():
+        return None
+    return validate_config(read_json(path))
+
+
+def keep_saved_choices(draft, saved):
+    if saved is None:
+        return draft
+    merged = dict(draft)
+    if saved["protected_list_ids"]:
+        merged["protected_list_ids"] = list(saved["protected_list_ids"])
+    if saved["dormant_list_id"]:
+        merged["dormant_list_id"] = saved["dormant_list_id"]
+    merged["never_suggest"] = list(saved["never_suggest"])
+    merged["big_account_followers"] = saved["big_account_followers"]
+    merged["daily_cap"] = saved["daily_cap"]
+    merged["round_size"] = saved["round_size"]
+    if saved["needs_look_keywords"]:
+        merged["needs_look_keywords"] = list(saved["needs_look_keywords"])
+    if saved["needs_look_patterns"]:
+        merged["needs_look_patterns"] = list(saved["needs_look_patterns"])
+    if saved["needs_look_pairs"]:
+        merged["needs_look_pairs"] = [
+            {"keywords": list(pair["keywords"]), "roles": list(pair["roles"])}
+            for pair in saved["needs_look_pairs"]
+        ]
+    return merged
+
+
+def plain_summary(draft, following_count):
+    keep_count = len(draft["protected_list_ids"])
+    skip_count = len(draft["never_suggest"])
+    words = draft["needs_look_keywords"]
+    if keep_count == 1:
+        keep_line = "1 list looks like people to keep."
+    elif keep_count:
+        keep_line = f"{keep_count} lists look like people to keep."
+    else:
+        keep_line = "No keep lists stood out. Add any lists of people you want left alone."
+    if draft["dormant_list_id"]:
+        quiet_line = "Quiet accounts can go on one list for a later look."
+    else:
+        quiet_line = "No quiet-account list stood out. Pick one before you save."
+    if skip_count == 1:
+        skip_line = "Leave 1 account off every suggestion."
+    elif skip_count:
+        skip_line = f"Leave {skip_count} accounts off every suggestion."
+    else:
+        skip_line = "No accounts are marked to skip yet."
+    pace_line = (
+        f"Hold anyone with {draft['big_account_followers']} or more followers. "
+        f"Review {draft['round_size']} accounts at a time, up to {draft['daily_cap']} a day."
+    )
+    if words:
+        word_line = "Pause on bios that mention " + ", ".join(words) + "."
+    else:
+        word_line = "No repeated bio words stood out."
+    return "\n".join(
+        [
+            f"Looked at {following_count} accounts you follow.",
+            keep_line,
+            quiet_line,
+            skip_line,
+            pace_line,
+            word_line,
+        ]
+    )
+
+
 def build_proposal(following_path, lists_path, goal):
     users = following_users(read_json(following_path))
     list_info = []
@@ -496,9 +650,6 @@ def build_proposal(following_path, lists_path, goal):
         for user in users
         if isinstance(user["followers_count"], int)
     ]
-    big_count = sum(
-        1 for count in known_counts if count >= DEFAULT_BIG_ACCOUNT_FOLLOWERS
-    )
     draft = {
         "protected_list_ids": protected_ids,
         "dormant_list_id": dormant_id,
@@ -510,7 +661,14 @@ def build_proposal(following_path, lists_path, goal):
         "needs_look_patterns": [],
         "needs_look_pairs": pairs,
     }
-    if protected_notes:
+    saved = load_saved_config()
+    draft = keep_saved_choices(draft, saved)
+    big_count = sum(
+        1 for count in known_counts if count >= draft["big_account_followers"]
+    )
+    if saved and saved["protected_list_ids"]:
+        protected_text = "Kept the keep lists already saved."
+    elif protected_notes:
         protected_text = " ".join(protected_notes)
     elif lists_path:
         protected_text = (
@@ -521,7 +679,9 @@ def build_proposal(following_path, lists_path, goal):
         protected_text = (
             "No lists file was given. protected_list_ids stays empty until you add keep lists."
         )
-    if dormant_id:
+    if saved and saved["dormant_list_id"]:
+        dormant_text = "Kept the quiet-account list already saved."
+    elif dormant_id:
         dormant_text = " ".join(dormant_notes)
         if len(dormant_notes) > 1:
             dormant_text += f" Using {dormant_id} as dormant_list_id."
@@ -534,46 +694,62 @@ def build_proposal(following_path, lists_path, goal):
         dormant_text = (
             "No lists file was given. Set dormant_list_id before commit."
         )
-    if keywords:
+    kept_keywords = bool(saved and saved["needs_look_keywords"])
+    if kept_keywords:
+        keyword_text = "Kept the bio words already saved."
+    elif draft["needs_look_keywords"]:
         keyword_text = (
             "These words appear in more than one followed bio and are proposed as "
-            "needs_look holds: " + ", ".join(keywords) + "."
+            "needs_look holds: " + ", ".join(draft["needs_look_keywords"]) + "."
         )
     else:
         keyword_text = (
             "No repeated bio words stood out. needs_look_keywords stays empty until you add holds."
         )
+    if saved and saved["never_suggest"]:
+        never_text = "Kept the accounts already marked to skip."
+    else:
+        never_text = (
+            "never_suggest starts empty so you can add handles you never want proposed."
+        )
     rationale = {
         "protected_list_ids": protected_text,
         "dormant_list_id": dormant_text,
-        "never_suggest": (
-            "never_suggest starts empty so you can add handles you never want proposed."
-        ),
+        "never_suggest": never_text,
         "big_account_followers": (
-            f"Keep the default hold at {DEFAULT_BIG_ACCOUNT_FOLLOWERS} followers. "
+            f"Keep the hold at {draft['big_account_followers']} followers. "
             f"{big_count} followed accounts in this file are at or above that count."
         ),
         "daily_cap": (
-            f"Start at {DEFAULT_DAILY_CAP} unfollows a day for goal {goal}. "
+            f"Start at {draft['daily_cap']} unfollows a day for goal {goal}. "
             "Raise later along 10, then 20, then 50, then 100 after you agree with the rounds."
         ),
         "round_size": (
-            f"Show {DEFAULT_ROUND_SIZE} accounts per round so each review stays small."
+            f"Show {draft['round_size']} accounts per round so each review stays small."
         ),
         "needs_look_keywords": keyword_text,
         "needs_look_pairs": (
-            "A pair holds a bio only when it has both a frequent domain word and a role word "
-            "from those same bios."
-            if pairs
-            else "No domain-and-role pairs repeated often enough to propose."
+            "Kept the bio word pairs already saved."
+            if saved and saved["needs_look_pairs"]
+            else (
+                "A pair holds a bio only when it has both a frequent domain word and a role word "
+                "from those same bios."
+                if draft["needs_look_pairs"]
+                else "No domain-and-role pairs repeated often enough to propose."
+            )
         ),
-        "needs_look_patterns": "needs_look_patterns stays empty. Add a regex only if you need one.",
+        "needs_look_patterns": (
+            "Kept the bio patterns already saved."
+            if saved and saved["needs_look_patterns"]
+            else "needs_look_patterns stays empty. Add a regex only if you need one."
+        ),
     }
     summary = {
         "draft": draft,
         "goal": goal,
         "following_count": len(users),
         "list_count": len(list_info),
+        "plain_summary": plain_summary(draft, len(users)),
         "rationale": rationale,
     }
     return draft, summary
