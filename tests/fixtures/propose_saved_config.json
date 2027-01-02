@@ -1,0 +1,13 @@
+{
+  "protected_list_ids": ["list-keep-saved"],
+  "dormant_list_id": "list-dormant-saved",
+  "never_suggest": ["sample_keep_1"],
+  "big_account_followers": 50000,
+  "daily_cap": 20,
+  "round_size": 7,
+  "needs_look_keywords": ["savedword"],
+  "needs_look_patterns": ["savedpattern"],
+  "needs_look_pairs": [
+    {"keywords": ["savedword"], "roles": ["builder"]}
+  ]
+}
