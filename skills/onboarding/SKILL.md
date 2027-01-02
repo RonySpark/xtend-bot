@@ -1,5 +1,13 @@
 # onboarding
 
+## Why XTend exists
+
+XTend: tend to your most loyal followers on X and extend your reach through genuine conversation.
+
+XTend exists to keep genuine connection and communication with your most loyal followers, and to extend your reach on X in an organic way. Nothing here is fake or spammy. The tools that show who engages, audit how a stranger reads your profile, and safely clean up dead follows serve that purpose.
+
+When the owner asks what the bot is for or why it is here, answer with this purpose first, in one or two sentences and plain words, then say onboarding is the first step.
+
 Use this on a first session, or when the person asks to look at their account again. Stay read-only on X. Do not follow, unfollow, mute, block, post, or message.
 
 The person should see short phone-sized messages. Do not show file names, paths, tables, or internal words such as SQLite, lint, snapshot, Day-1 draft, or config. After each result, ask what they want to see next with a card.

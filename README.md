@@ -1,6 +1,8 @@
 # xtend-bot
 
-xtend-bot helps you see who actually engages with you, audit how your profile looks to a stranger, and trim dead follows without putting the account at risk.
+XTend: tend to your most loyal followers on X and extend your reach through genuine conversation.
+
+XTend exists to keep genuine connection and communication with your most loyal followers, and to extend your reach on X in an organic way. Nothing here is fake or spammy. The tools that show who engages, audit how a stranger reads your profile, and safely clean up dead follows serve that purpose.
 
 ## First session
 
